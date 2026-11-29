@@ -69,6 +69,91 @@ create table public.fhir_resources (
   source_record_reference text
 );
 
+create table public.validation_results (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null,
+  fhir_resource_id uuid not null,
+  validator text not null,
+  validator_version text,
+  conformance_scope text not null,
+  outcome text not null,
+  issues jsonb not null default '[]'::jsonb,
+  validated_at timestamptz not null default now()
+);
+alter table public.validation_results enable row level security;
+create policy validation_results_test_read on public.validation_results
+  for select to authenticated using (true);
+create policy validation_results_test_insert on public.validation_results
+  for insert to authenticated with check (true);
+create policy validation_results_test_update on public.validation_results
+  for update to authenticated using (true) with check (true);
+create policy validation_results_test_delete on public.validation_results
+  for delete to authenticated using (true);
+grant select, insert, update, delete on public.validation_results to authenticated;
+
+\ir ../../supabase/migrations/20261129100000_satusehat_patient_profile_send_gate.sql
+
+-- Authenticated clients may still write local validation evidence.
+set role authenticated;
+insert into public.validation_results(tenant_id,fhir_resource_id,validator,validator_version,conformance_scope,outcome,issues)
+values ('00000000-0000-0000-0000-000000000001','50000000-0000-0000-0000-000000000001',
+        'satucore-patient-local','0.2.0',
+        'local_deterministic_checks; fhir_r4_structure_partial; satusehat_profile_not_executed',
+        'passed','[]'::jsonb);
+
+-- But authenticated clients cannot forge trusted SATUSEHAT profile evidence.
+do $profile_gate$
+begin
+  begin
+    insert into public.validation_results(tenant_id,fhir_resource_id,validator,validator_version,conformance_scope,outcome,issues,payload_hash,profile_urls)
+    values ('00000000-0000-0000-0000-000000000001','50000000-0000-0000-0000-000000000001',
+            'satusehat-patient-profile','1.0.0','fhir_r4; satusehat_patient_profile',
+            'passed','[]'::jsonb,repeat('a',64),array['https://fhir.kemkes.go.id/r4/StructureDefinition/Patient']);
+    raise exception 'ASSERTION FAILED: authenticated user forged SATUSEHAT profile validation evidence';
+  exception when insufficient_privilege then null;
+  end;
+end;
+$profile_gate$;
+reset role;
+
+-- Trusted backend/migration owner can persist a payload-bound result.
+insert into public.validation_results(tenant_id,fhir_resource_id,validator,validator_version,conformance_scope,outcome,issues,payload_hash,profile_urls)
+values ('00000000-0000-0000-0000-000000000001','50000000-0000-0000-0000-000000000001',
+        'satusehat-patient-profile','1.0.0','fhir_r4; satusehat_patient_profile',
+        'passed','[]'::jsonb,repeat('a',64),array['https://fhir.kemkes.go.id/r4/StructureDefinition/Patient']);
+
+-- Authenticated users cannot update or delete trusted evidence already written by backend.
+set role authenticated;
+do $profile_gate$
+begin
+  begin
+    update public.validation_results set outcome='failed'
+     where validator='satusehat-patient-profile';
+    raise exception 'ASSERTION FAILED: authenticated user modified trusted SATUSEHAT profile evidence';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    delete from public.validation_results where validator='satusehat-patient-profile';
+    raise exception 'ASSERTION FAILED: authenticated user deleted trusted SATUSEHAT profile evidence';
+  exception when insufficient_privilege then null;
+  end;
+end;
+$profile_gate$;
+reset role;
+
+do $profile_gate$
+begin
+  begin
+    insert into public.validation_results(tenant_id,fhir_resource_id,validator,validator_version,conformance_scope,outcome,issues,payload_hash,profile_urls)
+    values ('00000000-0000-0000-0000-000000000001','50000000-0000-0000-0000-000000000001',
+            'satusehat-patient-profile','1.0.0','fhir_r4; satusehat_patient_profile',
+            'passed','[]'::jsonb,null,array['https://fhir.kemkes.go.id/r4/StructureDefinition/Patient']);
+    raise exception 'ASSERTION FAILED: profile evidence without payload hash unexpectedly succeeded';
+  exception when check_violation then null;
+  end;
+end;
+$profile_gate$;
+
 create table public.submission_approvals (
   id uuid primary key default gen_random_uuid(),
   tenant_id uuid not null,
