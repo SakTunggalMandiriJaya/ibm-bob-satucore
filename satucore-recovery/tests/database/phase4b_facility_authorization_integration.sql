@@ -158,6 +158,9 @@ alter table storage.objects enable row level security;
 create policy tenant_base_legacy_storage on storage.objects
   for all to authenticated using (bucket_id = 'legacy-imports')
   with check (bucket_id = 'legacy-imports');
+create policy tenant_base_clinical_storage on storage.objects
+  for all to authenticated using (bucket_id = 'clinical-documents')
+  with check (bucket_id = 'clinical-documents');
 grant usage on schema storage to authenticated;
 grant select, insert, update, delete on storage.objects to authenticated;
 
@@ -189,7 +192,11 @@ insert into public.data_imports(id,tenant_id,organization_id,storage_path) value
 insert into storage.objects(bucket_id,name) values
  ('legacy-imports','00000000-0000-0000-0000-000000000001/70000000-0000-0000-0000-000000000001/facility-a.csv'),
  ('legacy-imports','00000000-0000-0000-0000-000000000001/70000000-0000-0000-0000-000000000002/facility-b.csv'),
- ('legacy-imports','00000000-0000-0000-0000-000000000001/70000000-0000-0000-0000-000000000004/facility-c.csv');
+ ('legacy-imports','00000000-0000-0000-0000-000000000001/70000000-0000-0000-0000-000000000004/facility-c.csv'),
+ ('legacy-imports','00000000-0000-0000-0000-000000000004/70000000-0000-0000-0000-000000000001/cross-tenant.csv'),
+ ('legacy-imports','not-a-tenant-uuid/70000000-0000-0000-0000-000000000001/malformed.csv'),
+ ('legacy-imports','00000000-0000-0000-0000-000000000001/orphan-import/orphan.csv'),
+ ('clinical-documents','00000000-0000-0000-0000-000000000001/clinical-note.pdf');
 insert into public.schema_profiles(id,tenant_id,import_id) values
  ('71000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','70000000-0000-0000-0000-000000000001'),
  ('71000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000001','70000000-0000-0000-0000-000000000002'),
@@ -223,6 +230,7 @@ begin
   if (select count(*) from public.clinical_documents) <> 2 then raise exception 'relationship-based clinical document scope failed'; end if;
   if (select count(*) from public.schema_profiles) <> 2 then raise exception 'import-linked schema profile facility scope failed'; end if;
   if (select count(*) from storage.objects where bucket_id='legacy-imports') <> 2 then raise exception 'legacy Storage facility select scope failed'; end if;
+  if (select count(*) from storage.objects where bucket_id='clinical-documents') <> 1 then raise exception 'Phase 4C policy blocked another Storage bucket'; end if;
 end;
 $assert$;
 reset role;
@@ -262,6 +270,22 @@ begin
       '00000000-0000-0000-0000-000000000001/70000000-0000-0000-0000-000000000006/forbidden-c.csv'
     );
     raise exception 'legacy Storage insert into unassigned facility unexpectedly succeeded';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into storage.objects(bucket_id,name) values (
+      'legacy-imports',
+      'not-a-tenant-uuid/70000000-0000-0000-0000-000000000001/malformed.csv'
+    );
+    raise exception 'legacy Storage insert with malformed tenant folder unexpectedly succeeded';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into storage.objects(bucket_id,name) values (
+      'legacy-imports',
+      '00000000-0000-0000-0000-000000000001/orphan-import/orphan.csv'
+    );
+    raise exception 'legacy Storage insert without matching import unexpectedly succeeded';
   exception when insufficient_privilege then null;
   end;
 end;
