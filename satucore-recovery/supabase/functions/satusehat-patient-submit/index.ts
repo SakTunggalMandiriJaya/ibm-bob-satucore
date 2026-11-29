@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { isCurrentSatusehatPatientProfileValidation } from "./profile-validation-gate.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -51,6 +52,27 @@ Deno.serve(async (req) => {
   if (!member || member.status!=="active" || !["tenant_admin","clinic_admin","data_manager","submitter"].includes(member.role)) return reply({success:false,stage:"authorization",error:"Active authorized tenant membership required"},403);
   const {data:resource,error:resourceErr}=await admin.from("fhir_resources").select("id,tenant_id,patient_id,resource_type,resource_id,fhir_version,profile_urls,payload,payload_hash,status").eq("id",resourceId).eq("tenant_id",tenantId).maybeSingle();
   if (resourceErr || !resource) return reply({success:false,stage:"resource",error:"FHIR resource not found in this tenant"},404);
+  // The local Patient report explicitly does not execute SATUSEHAT profile validation.
+  // Require the newest trusted profile-validation result for this exact resource.
+  const {data:profileValidation,error:profileValidationErr}=await admin
+    .from("validation_results")
+    .select("validator,validator_version,conformance_scope,outcome,issues,payload_hash,profile_urls,validated_at")
+    .eq("tenant_id",tenantId)
+    .eq("fhir_resource_id",resourceId)
+    .eq("validator","satusehat-patient-profile")
+    .order("validated_at",{ascending:false})
+    .limit(1)
+    .maybeSingle();
+  if (profileValidationErr) return reply({success:false,stage:"satusehat_profile_validation",error:"Could not verify SATUSEHAT Patient profile validation evidence; SEND is blocked"},500);
+  if (!isCurrentSatusehatPatientProfileValidation(resource,profileValidation)) {
+    return reply({
+      success:false,
+      stage:"satusehat_profile_validation",
+      error:"A passing SATUSEHAT Patient profile validation result for this exact FHIR payload and profile version is required before SEND",
+      blocker:"satusehat_profile_validation_missing_or_stale",
+      submission_sent:false
+    },409);
+  }
   const {data:patient,error:patientErr}=await admin.from("patients").select("id,tenant_id,organization_id").eq("id",resource.patient_id).eq("tenant_id",tenantId).maybeSingle();
   if (patientErr || !patient?.organization_id) return reply({success:false,stage:"facility_scope",error:"Patient facility ownership could not be verified"},409);
   if (member.role!=="tenant_admin") {
