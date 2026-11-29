@@ -93,6 +93,42 @@ on public.submission_approvals
 for each row
 execute function private.bind_submission_approval_to_payload();
 
+create or replace function public.satucore_guard_submission_approval()
+returns trigger
+language plpgsql
+set search_path = ''
+as $phase4a$
+begin
+  if tg_op = 'DELETE' then
+    raise exception 'Submission approvals cannot be deleted';
+  end if;
+
+  if old.decision = 'approved' and new.decision = 'revoked' then
+    if not private.has_tenant_role(old.tenant_id, array['tenant_admin','clinic_admin']::text[]) then
+      raise exception 'Only tenant administrators may revoke an approval';
+    end if;
+    if new.id is distinct from old.id
+       or new.tenant_id is distinct from old.tenant_id
+       or new.fhir_resource_id is distinct from old.fhir_resource_id
+       or new.approved_by is distinct from old.approved_by
+       or new.approved_payload_hash is distinct from old.approved_payload_hash then
+      raise exception 'Approval identity and payload binding are immutable';
+    end if;
+    if new.decided_at is not distinct from old.decided_at then
+      raise exception 'Revocation must update decided_at';
+    end if;
+    return new;
+  end if;
+
+  raise exception 'Submission approval is immutable';
+end;
+$phase4a$;
+
+create trigger satucore_submission_approval_immutable
+before delete or update on public.submission_approvals
+for each row
+execute function public.satucore_guard_submission_approval();
+
 insert into public.tenant_members(tenant_id, user_id, role)
 values
   ('00000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','submitter'),
@@ -140,6 +176,30 @@ begin
   end if;
 end;
 $phase4a$;
+
+-- An administrator may revoke an approval without changing its original payload binding.
+set role authenticated;
+set request.jwt.claim.sub = '10000000-0000-0000-0000-000000000003';
+update public.submission_approvals
+   set decision = 'revoked',
+       decided_at = decided_at + interval '1 second'
+ where fhir_resource_id = '50000000-0000-0000-0000-000000000001';
+reset role;
+reset request.jwt.claim.sub;
+
+do $phase4a$
+begin
+  if not exists (
+    select 1 from public.submission_approvals
+     where fhir_resource_id = '50000000-0000-0000-0000-000000000001'
+       and decision = 'revoked'
+       and approved_payload_hash = repeat('a',64)
+  ) then
+    raise exception 'ASSERTION FAILED: revocation did not preserve the original approved payload hash';
+  end if;
+end;
+$phase4a$;
+
 
 -- A reviewer cannot approve their own FHIR resource.
 set role authenticated;
