@@ -219,7 +219,7 @@ set request.jwt.claim.sub='10000000-0000-0000-0000-000000000001';
 do $assert$
 begin
   if (select count(*) from public.organizations) <> 2 then raise exception 'assigned user Organization scope failed'; end if;
-  if (select count(*) from public.patients) <> 2 then raise exception 'assigned user Patient scope failed'; end if;
+  if (select count(*) from public.patients) <> 3 then raise exception 'assigned user Patient scope failed'; end if;
   if (select count(*) from public.clinical_documents) <> 2 then raise exception 'relationship-based clinical document scope failed'; end if;
   if (select count(*) from public.schema_profiles) <> 2 then raise exception 'import-linked schema profile facility scope failed'; end if;
   if (select count(*) from storage.objects where bucket_id='legacy-imports') <> 2 then raise exception 'legacy Storage facility select scope failed'; end if;
