@@ -22,5 +22,6 @@ jobs:
           cache: npm
           cache-dependency-path: satucore-recovery/package-lock.json
       - run: npm ci
+      - run: npm exec --yes --package=eslint@9.39.1 --package=@typescript-eslint/parser@8.48.1 --package=@typescript-eslint/eslint-plugin@8.48.1 --package=eslint-plugin-react-hooks@7.0.1 -- eslint src tests --ext .ts,.tsx
       - run: npm test
       - run: npm run build
