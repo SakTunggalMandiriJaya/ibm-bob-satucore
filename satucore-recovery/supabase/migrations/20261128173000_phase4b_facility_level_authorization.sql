@@ -114,6 +114,10 @@ declare
   v_resource_id uuid;
   v_draft_id uuid;
   v_mapping_id uuid;
+  v_patient_org_id uuid;
+  v_encounter_org_id uuid;
+  v_reference_patient_id uuid;
+  v_reference_encounter_id uuid;
 begin
   if not exists (
     select 1 from public.tenant_members tm
@@ -151,20 +155,79 @@ begin
                          'observations','procedures','service_requests','specimens') then
     v_patient_id := nullif(p_row->>'patient_id','')::uuid;
     v_encounter_id := nullif(p_row->>'encounter_id','')::uuid;
+    -- Every supplied clinical reference must resolve inside the same Organization.
+    -- Do not let a valid Patient reference mask a conflicting Encounter or ServiceRequest.
+    v_org_id := null;
+    v_patient_org_id := null;
+    v_encounter_org_id := null;
+    v_reference_patient_id := null;
+    v_reference_encounter_id := null;
+
     if v_patient_id is not null then
-      select p.organization_id into v_org_id from public.patients p
+      select p.organization_id into v_patient_org_id
+        from public.patients p
        where p.id = v_patient_id and p.tenant_id = p_tenant_id;
-    elsif v_encounter_id is not null then
-      select e.organization_id into v_org_id from public.encounters e
-       where e.id = v_encounter_id and e.tenant_id = p_tenant_id;
+      if not found or v_patient_org_id is null then
+        return false;
+      end if;
+      v_org_id := v_patient_org_id;
     end if;
-    if v_org_id is null and p_table_name in ('diagnostic_reports','imaging_studies','specimens') then
+
+    if v_encounter_id is not null then
+      select e.organization_id, e.patient_id
+        into v_encounter_org_id, v_reference_patient_id
+        from public.encounters e
+       where e.id = v_encounter_id and e.tenant_id = p_tenant_id;
+      if not found or v_encounter_org_id is null then
+        return false;
+      end if;
+      if v_org_id is not null and v_org_id <> v_encounter_org_id then
+        return false;
+      end if;
+      if v_patient_id is not null
+         and v_reference_patient_id is not null
+         and v_reference_patient_id <> v_patient_id then
+        return false;
+      end if;
+      v_org_id := coalesce(v_org_id, v_encounter_org_id);
+    end if;
+
+    if p_table_name in ('diagnostic_reports','imaging_studies','specimens') then
       v_resource_id := nullif(p_row->>'service_request_id','')::uuid;
       if v_resource_id is not null then
-        select p.organization_id into v_org_id
+        select sr.patient_id, sr.encounter_id
+          into v_reference_patient_id, v_reference_encounter_id
           from public.service_requests sr
-          join public.patients p on p.id = sr.patient_id and p.tenant_id = sr.tenant_id
          where sr.id = v_resource_id and sr.tenant_id = p_tenant_id;
+        if not found or v_reference_patient_id is null then
+          return false;
+        end if;
+
+        select p.organization_id into v_patient_org_id
+          from public.patients p
+         where p.id = v_reference_patient_id and p.tenant_id = p_tenant_id;
+        if not found or v_patient_org_id is null then
+          return false;
+        end if;
+        if v_patient_id is not null and v_patient_id <> v_reference_patient_id then
+          return false;
+        end if;
+        if v_org_id is not null and v_org_id <> v_patient_org_id then
+          return false;
+        end if;
+        v_org_id := coalesce(v_org_id, v_patient_org_id);
+
+        if v_reference_encounter_id is not null then
+          select e.organization_id, e.patient_id
+            into v_encounter_org_id, v_patient_id
+            from public.encounters e
+           where e.id = v_reference_encounter_id and e.tenant_id = p_tenant_id;
+          if not found or v_encounter_org_id is null
+             or v_encounter_org_id <> v_org_id
+             or (v_patient_id is not null and v_patient_id <> v_reference_patient_id) then
+            return false;
+          end if;
+        end if;
       end if;
     end if;
   elsif p_table_name in ('field_mappings','import_rows','patient_drafts',
