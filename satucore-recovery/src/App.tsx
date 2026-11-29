@@ -488,29 +488,42 @@ function App() {
     let alive = true;
     supabase.auth.getSession().then(async ({ data }) => {
       if (!alive || !data.session) return;
+
+      // Authentication and tenant authorization are the session gate.
+      // Restoring optional workspace data must never revoke a valid session.
+      let w: Workspace;
       try {
-        const w = await getWorkspace(data.session);
-        const restored = w.organizationId ? await restoreLatestImport(w) : null;
+        w = await getWorkspace(data.session);
+      } catch (error) {
         if (alive) {
-          setSession(data.session);
-          setWorkspace(w);
-          setTenant(w.tenantName);
-          if (restored) {
-            setIsDemoMode(false);
-            setImportId(restored.importId);
-            setFilename(restored.filename);
-            setRows(restored.rows);
-            setFields(restored.fields);
-            setApproved(restored.fields.length > 0 && restored.fields.every(f => f.approved));
-            setActive(restored.fields.length ? "MAP" : "SCAN");
-            setPage(restored.fields.length && restored.fields.every(f => f.approved) ? "FHIR & validation" : "MAP");
-            setNotice("Your latest clinic import and saved mapping decisions have been restored.");
-          }
+          await supabase.auth.signOut();
+          setNotice("Workspace access could not be verified: " + getReadableError(error));
         }
-      } catch {
-        if (alive) {
-          await supabase?.auth.signOut();
-          setNotice("This account has no active clinic membership.");
+        return;
+      }
+
+      if (!alive) return;
+      setSession(data.session);
+      setWorkspace(w);
+      setTenant(w.tenantName);
+
+      if (w.organizationId) {
+        try {
+          const restored = await restoreLatestImport(w);
+          if (!alive || !restored) return;
+          setIsDemoMode(false);
+          setImportId(restored.importId);
+          setFilename(restored.filename);
+          setRows(restored.rows);
+          setFields(restored.fields);
+          setApproved(restored.fields.length > 0 && restored.fields.every(f => f.approved));
+          setActive(restored.fields.length ? "MAP" : "SCAN");
+          setPage(restored.fields.length && restored.fields.every(f => f.approved) ? "FHIR & validation" : "MAP");
+          setNotice("Your latest clinic import and saved mapping decisions have been restored.");
+        } catch (error) {
+          if (alive) {
+            setNotice("Signed in successfully, but the latest import could not be restored: " + getReadableError(error));
+          }
         }
       }
     });
@@ -1197,27 +1210,36 @@ const issues = useMemo(
       return;
     }
     try {
+      // Only a failed tenant-membership/authorization check invalidates login.
       const w = await getWorkspace(data.session);
-      const restored = await restoreLatestImport(w);
       clearSessionData();
       setIsDemoMode(false);
       setWorkspace(w);
       setTenant(w.tenantName);
       setSession(data.session);
-      if (restored) {
-        setIsDemoMode(false);
-        setImportId(restored.importId);
-        setFilename(restored.filename);
-        setRows(restored.rows);
-        setFields(restored.fields);
-        setApproved(restored.fields.length > 0 && restored.fields.every(f => f.approved));
-        setActive(restored.fields.length ? "MAP" : "SCAN");
-        setPage(restored.fields.length && restored.fields.every(f => f.approved) ? "FHIR & validation" : "MAP");
-      }
       setShowLogin(false);
-      setNotice(restored
-        ? "Signed in. Your latest import and saved mapping decisions have been restored."
-        : `Signed in to ${w.tenantName} · ${w.role}.`);
+
+      if (w.organizationId) {
+        try {
+          const restored = await restoreLatestImport(w);
+          if (restored) {
+            setImportId(restored.importId);
+            setFilename(restored.filename);
+            setRows(restored.rows);
+            setFields(restored.fields);
+            setApproved(restored.fields.length > 0 && restored.fields.every(f => f.approved));
+            setActive(restored.fields.length ? "MAP" : "SCAN");
+            setPage(restored.fields.length && restored.fields.every(f => f.approved) ? "FHIR & validation" : "MAP");
+            setNotice("Signed in. Your latest import and saved mapping decisions have been restored.");
+          } else {
+            setNotice(`Signed in to ${w.tenantName} · ${w.role}.`);
+          }
+        } catch (restoreError) {
+          setNotice("Signed in successfully, but the latest import could not be restored: " + getReadableError(restoreError));
+        }
+      } else {
+        setNotice(`Signed in to ${w.tenantName} · ${w.role}. Select an authorized facility to continue.`);
+      }
     } catch (err) {
       await supabase.auth.signOut();
       setNotice((err as Error).message);
