@@ -44,6 +44,9 @@ create table public.patients(
 create table public.encounters(
   id uuid primary key, tenant_id uuid not null, organization_id uuid not null, patient_id uuid
 );
+create table public.service_requests(
+  id uuid primary key, tenant_id uuid not null, patient_id uuid not null, encounter_id uuid
+);
 create table public.clinical_documents(
   id uuid primary key, tenant_id uuid not null, patient_id uuid, encounter_id uuid, document jsonb
 );
@@ -195,6 +198,15 @@ insert into public.patients(id,tenant_id,organization_id,local_mrn) values
  ('90000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000001','A-1'),
  ('90000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000002','B-1'),
  ('90000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000002','80000000-0000-0000-0000-000000000003','X-1');
+insert into public.patients(id,tenant_id,organization_id,local_mrn) values
+ ('90000000-0000-0000-0000-000000000008','00000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000001','A-2');
+insert into public.encounters(id,tenant_id,organization_id,patient_id) values
+ ('a1000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000001','90000000-0000-0000-0000-000000000001'),
+ ('a1000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000002','90000000-0000-0000-0000-000000000002');
+insert into public.service_requests(id,tenant_id,patient_id,encounter_id) values
+ ('a2000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','90000000-0000-0000-0000-000000000001','a1000000-0000-0000-0000-000000000001'),
+ ('a2000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000001','90000000-0000-0000-0000-000000000002','a1000000-0000-0000-0000-000000000002'),
+ ('a2000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000001','90000000-0000-0000-0000-000000000008','a1000000-0000-0000-0000-000000000001');
 insert into public.clinical_documents(id,tenant_id,patient_id,document) values
  ('a0000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','90000000-0000-0000-0000-000000000001','{}'),
  ('a0000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000001','90000000-0000-0000-0000-000000000002','{}');
@@ -380,6 +392,34 @@ begin
   if private.can_access_row(
     '00000000-0000-0000-0000-000000000001','unregistered_table','{}'::jsonb
   ) then raise exception 'unknown facility table did not fail closed'; end if;
+
+  -- Every clinical relationship must independently resolve to the same facility
+  -- and, where both are present, the same Patient identity.
+  if private.can_access_row(
+    '00000000-0000-0000-0000-000000000001','clinical_documents',
+    '{"patient_id":"90000000-0000-0000-0000-000000000001","encounter_id":"a1000000-0000-0000-0000-000000000002"}'::jsonb
+  ) then raise exception 'Patient A plus Encounter B unexpectedly passed facility authorization'; end if;
+
+  if not private.can_access_row(
+    '00000000-0000-0000-0000-000000000001','clinical_documents',
+    '{"patient_id":"90000000-0000-0000-0000-000000000001","encounter_id":"a1000000-0000-0000-0000-000000000001"}'::jsonb
+  ) then raise exception 'matching Patient and Encounter references were unexpectedly denied'; end if;
+
+  if private.can_access_row(
+    '00000000-0000-0000-0000-000000000001','diagnostic_reports',
+    '{"patient_id":"90000000-0000-0000-0000-000000000001","service_request_id":"a2000000-0000-0000-0000-000000000002"}'::jsonb
+  ) then raise exception 'DiagnosticReport Patient A plus ServiceRequest Patient B unexpectedly passed'; end if;
+
+  if private.can_access_row(
+    '00000000-0000-0000-0000-000000000001','diagnostic_reports',
+    '{"patient_id":"90000000-0000-0000-0000-000000000001","service_request_id":"a2000000-0000-0000-0000-000000000003"}'::jsonb
+  ) then raise exception 'DiagnosticReport Patient A plus ServiceRequest Patient A2 unexpectedly passed'; end if;
+
+  if not private.can_access_row(
+    '00000000-0000-0000-0000-000000000001','diagnostic_reports',
+    '{"patient_id":"90000000-0000-0000-0000-000000000001","service_request_id":"a2000000-0000-0000-0000-000000000001"}'::jsonb
+  ) then raise exception 'matching DiagnosticReport and ServiceRequest references were unexpectedly denied'; end if;
+
 end;
 $assert$;
 reset role;
