@@ -434,13 +434,11 @@ function App() {
   const [mrnReviewReason, setMrnReviewReason] = useState("");
   const [mrnReviewBusy, setMrnReviewBusy] = useState(false);
   const [sidebar, setSidebar] = useState(false);
-  const [search, setSearch] = useState(""),
-    [kfaKeyword, setKfaKeyword] = useState(""),
+  const [kfaKeyword, setKfaKeyword] = useState(""),
     [kfaRows, setKfaRows] = useState<any[]>([]),
     [kfaBusy, setKfaBusy] = useState(false),
     [kfaSyncResult, setKfaSyncResult] = useState<any>(null);
   const [kfaCatalogueRows, setKfaCatalogueRows] = useState<any[]>([]);
-  const [tenant, setTenant] = useState("Demo Clinic · Jakarta");
 
   // Clear only browser-held workspace/session state. Tenant records remain untouched.
   const clearSessionData = () => {
@@ -1021,15 +1019,6 @@ const getRecordScanLabel = (index: number) => {
   }
   return "No detected issue";
 };
-const issues = useMemo(
-    () =>
-      rows.reduce(
-        (n, r) =>
-          n + (!Object.values(r).some((v) => String(v ?? "").trim()) ? 1 : 0),
-        0,
-      ),
-    [rows],
-  );
   const fhir = useMemo(
     () => normalizePatient(rows[selected] ?? {}, fields).fhir,
     [rows, selected, fields],
