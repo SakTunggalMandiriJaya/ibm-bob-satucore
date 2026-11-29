@@ -30,45 +30,13 @@ begin
         validator <> 'satusehat-patient-profile'
         or (
           payload_hash is not null
-          and payload_hash ~ '^[0-9a-f]{64}          and profile_urls is not null
-          and cardinality(profile_urls) > 0
-          and validator_version is not null
-          and btrim(validator_version) <> ''
-          and conformance_scope = 'fhir_r4; satusehat_patient_profile'
-          and jsonb_typeof(issues) = 'array'
-          and (outcome <> 'passed' or jsonb_array_length(issues) = 0)
-        )
-      );
-  end if;
-end;
-$$;
-
--- Authenticated application users may create local validation evidence, but
--- cannot forge, modify, or delete the trusted SATUSEHAT profile validator record.
--- Backend service-role writes remain subject to the Edge Function's controlled code.
-drop policy if exists validation_results_block_client_satusehat_profile_write
-  on public.validation_results;
-
-create policy validation_results_block_client_satusehat_profile_write
-  on public.validation_results
-  as restrictive
-  for all
-  to authenticated
-  using (validator <> 'satusehat-patient-profile')
-  with check (validator <> 'satusehat-patient-profile');
-
-comment on column public.validation_results.payload_hash is
-  'SHA-256 of the exact FHIR payload evaluated by a validator; required for trusted SATUSEHAT Patient profile evidence.';
-comment on column public.validation_results.profile_urls is
-  'Exact FHIR profile URL set evaluated by a validator; required for trusted SATUSEHAT Patient profile evidence.';
-
-commit;
-
+          and payload_hash ~ '^[0-9a-f]{64}$'
           and profile_urls is not null
           and cardinality(profile_urls) > 0
           and validator_version is not null
           and btrim(validator_version) <> ''
           and conformance_scope = 'fhir_r4; satusehat_patient_profile'
+          and jsonb_typeof(issues) = 'array'
           and (outcome <> 'passed' or jsonb_array_length(issues) = 0)
         )
       );
