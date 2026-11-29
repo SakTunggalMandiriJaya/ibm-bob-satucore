@@ -445,7 +445,6 @@ function App() {
     setSession(null);
     setWorkspace(null);
     setIsDemoMode(false);
-    setTenant("Demo Clinic · Jakarta");
 
     setRows([]);
     setFields([]);
@@ -511,7 +510,6 @@ function App() {
       if (!alive) return;
       setSession(data.session);
       setWorkspace(w);
-      setTenant(w.tenantName);
 
       if (w.organizationId) {
         try {
@@ -1229,7 +1227,6 @@ const getRecordScanLabel = (index: number) => {
       clearSessionData();
       setIsDemoMode(false);
       setWorkspace(w);
-      setTenant(w.tenantName);
       setSession(data.session);
       setShowLogin(false);
 
@@ -2012,7 +2009,6 @@ const getRecordScanLabel = (index: number) => {
                     <button className="primary-btn" onClick={async () => {
                       const selectedWorkspace = { ...workspace, organizationId: organization.id, organizationName: organization.name, availableOrganizations: undefined };
                       setWorkspace(selectedWorkspace);
-                      setTenant(organization.name);
                       setNotice("Facility selected: " + organization.name + ". Loading only this facility's latest import.");
                       try {
                         const restored = await restoreLatestImport(selectedWorkspace);
