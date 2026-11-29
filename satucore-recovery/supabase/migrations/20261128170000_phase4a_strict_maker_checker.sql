@@ -54,6 +54,10 @@ begin
     end if;
 
     new.approved_payload_hash := v_payload_hash;
+  elsif old.decision = 'approved' and new.decision = 'revoked' then
+    -- The live immutable-approval guard requires the original approval hash
+    -- to remain unchanged when an administrator revokes an approval.
+    new.approved_payload_hash := old.approved_payload_hash;
   else
     new.approved_payload_hash := null;
   end if;
