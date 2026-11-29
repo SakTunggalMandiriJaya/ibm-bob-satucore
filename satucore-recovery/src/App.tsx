@@ -1584,6 +1584,10 @@ const issues = useMemo(
     validationOutcome: demoValidationResult?.outcome ?? null,
     warningsAcknowledged: demoWarningsAcknowledged,
   });
+  useEffect(() => {
+    setDemoReviewAcknowledged(false);
+    setDemoWarningsAcknowledged(false);
+  }, [selected]);
   const currentValidationIsFresh = !!validationResult && !!validationFor &&
     validationFor.rowIndex === selected &&
     !!rows[selected] && !!fields.length &&
@@ -2963,6 +2967,12 @@ const issues = useMemo(
                         )) : (
                           <Finding icon={Check} tone="green" title="Local Patient checks passed"
                             detail="No blocking issues were detected by the available deterministic local checks." />
+                        )}
+                        {demoValidationResult?.outcome === "warning" && (
+                          <button type="button" className={demoWarningsAcknowledged ? "secondary-btn" : "primary-btn"}
+                            onClick={() => setDemoWarningsAcknowledged(true)} disabled={demoWarningsAcknowledged}>
+                            {demoWarningsAcknowledged ? "Warnings acknowledged" : "Acknowledge local validation warnings"}
+                          </button>
                         )}
                         <Finding icon={CircleAlert} tone="amber" title="SATUSEHAT profile validation not executed"
                           detail="Applicable official SATUSEHAT StructureDefinition and terminology rules have not been executed." />
