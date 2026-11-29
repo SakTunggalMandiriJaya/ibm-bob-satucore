@@ -1,6 +1,9 @@
 name: SATUCORE synthetic Patient demo checks
 
 on:
+  pull_request:
+    branches:
+      - "feature/phase4a-maker-checker-hardening-2026-11-28"
   push:
     branches:
       - "fix/unauthenticated-patient-demo-2026-11-30"
