@@ -80,6 +80,10 @@ create table public.submission_approvals (
 );
 
 alter table public.submission_approvals enable row level security;
+-- Model the existing read policy: UPDATE requires SELECT visibility as well.
+create policy submission_approvals_read on public.submission_approvals
+  for select to authenticated
+  using (private.has_tenant_role(tenant_id,array['tenant_admin','clinic_admin','reviewer','submitter']::text[]));
 grant usage on schema auth, private to authenticated;
 grant execute on function auth.uid() to authenticated;
 grant execute on function private.has_tenant_role(uuid, text[]) to authenticated;
