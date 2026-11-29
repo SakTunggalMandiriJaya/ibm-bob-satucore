@@ -2267,9 +2267,7 @@ export async function persistSourceRowCorrection(args: {
     throw new Error(`Correction requires exactly one source column mapped to Patient ${targetField}. Approve the mapping before validation and canonical Patient creation.`)
   }
 
-  // Use the explicit UI-selected target. Never infer it from source_field alone:
-  // a legacy column can be mapped to more than one canonical Patient field.
-  const selectedMapping = matchingMappings[0]
+  // The explicit targetField argument is authoritative; do not infer it from source_field.
   const value = correctedValue.trim()
   if (targetField === 'birthDate') {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error('Corrected birth date must use YYYY-MM-DD format.')

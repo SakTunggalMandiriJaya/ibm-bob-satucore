@@ -36,7 +36,7 @@ export function FacilityAccessManagement({ workspace }: { workspace: Workspace }
     setLoading(false);
   }, [workspace.tenantId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   const assign = async () => {
     if (!supabase || !userId || !organizationId) return;

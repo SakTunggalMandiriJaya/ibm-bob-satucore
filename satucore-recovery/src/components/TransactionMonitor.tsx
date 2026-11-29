@@ -87,7 +87,7 @@ export function TransactionMonitor({ workspace }: Props) {
     setLoading(false);
   }, [workspace.tenantId]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => { void Promise.resolve().then(refresh); }, [refresh]);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
