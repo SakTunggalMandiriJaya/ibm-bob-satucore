@@ -11,22 +11,22 @@ create policy satucore_legacy_import_facility_scope
   for all
   to authenticated
   using (
-    bucket_id = 'legacy-imports'
-    and exists (
+    bucket_id <> 'legacy-imports'
+    or exists (
       select 1
       from public.data_imports di
       where di.storage_path = storage.objects.name
-        and di.tenant_id = (storage.foldername(storage.objects.name))[1]::uuid
+        and di.tenant_id::text = split_part(storage.objects.name, '/', 1)
         and private.can_access_organization(di.tenant_id, di.organization_id)
     )
   )
   with check (
-    bucket_id = 'legacy-imports'
-    and exists (
+    bucket_id <> 'legacy-imports'
+    or exists (
       select 1
       from public.data_imports di
       where di.storage_path = storage.objects.name
-        and di.tenant_id = (storage.foldername(storage.objects.name))[1]::uuid
+        and di.tenant_id::text = split_part(storage.objects.name, '/', 1)
         and private.can_access_organization(di.tenant_id, di.organization_id)
     )
   );
