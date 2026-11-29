@@ -22,6 +22,8 @@ import {
   restoreLatestImport,
 } from "./lib/workflow";
 import type { Workspace, PatientDraftRecord } from "./lib/workflow";
+import { applyDemoCorrection, getDemoJourneyProgress } from "./lib/demo-workflow";
+import type { DemoCorrection } from "./lib/demo-workflow";
 import { PatientCorrectionReviewQueue } from "./components/PatientCorrectionReviewQueue";
 import { PatientIdentityReviewQueue } from "./components/PatientIdentityReviewQueue";
 import { TransactionMonitor } from "./components/TransactionMonitor";
@@ -205,6 +207,11 @@ function validateSourceBirthDate(value: unknown): string | null {
 
 function App() {
   const [isDemoMode, setIsDemoMode] = useState(false);
+  const [demoScanReviewed, setDemoScanReviewed] = useState(false);
+  const [demoMappingsConfirmed, setDemoMappingsConfirmed] = useState(false);
+  const [demoReviewAcknowledged, setDemoReviewAcknowledged] = useState(false);
+  const [demoWarningsAcknowledged, setDemoWarningsAcknowledged] = useState(false);
+  const [demoCorrectionHistory, setDemoCorrectionHistory] = useState<DemoCorrection[]>([]);
   const [page, setPage] = useState("Overview"),
     [rows, setRows] = useState<Row[]>([]),
     [filename, setFilename] = useState(""),
@@ -1091,6 +1098,12 @@ const issues = useMemo(
     setSavedPatients({});
     setPatientDrafts({});
     setDraftRevisions({});
+    setIsDemoMode(false);
+    setDemoScanReviewed(false);
+    setDemoMappingsConfirmed(false);
+    setDemoReviewAcknowledged(false);
+    setDemoWarningsAcknowledged(false);
+    setDemoCorrectionHistory([]);
     setDemoValidationResult(null);
     setValidationResult(null);
     setValidationFor(null);
@@ -1152,6 +1165,11 @@ const issues = useMemo(
     setSavedPatients({});
     setPatientDrafts({});
     setDraftRevisions({});
+    setDemoScanReviewed(false);
+    setDemoMappingsConfirmed(false);
+    setDemoReviewAcknowledged(false);
+    setDemoWarningsAcknowledged(false);
+    setDemoCorrectionHistory([]);
     setDemoValidationResult(null);
     setValidationResult(null);
     setValidationFor(null);
@@ -1172,6 +1190,9 @@ const issues = useMemo(
     setValidation(false);
     setValidationResult(null);
     setDemoValidationResult(null);
+    setDemoMappingsConfirmed(false);
+    setDemoReviewAcknowledged(false);
+    setDemoWarningsAcknowledged(false);
     setApproved(false);
     setFields((fs) =>
       fs.map((f, j) => (i === j ? { ...f, target, approved: false } : f)),
@@ -1190,6 +1211,9 @@ const issues = useMemo(
     setValidation(false);
     setValidationResult(null);
     setDemoValidationResult(null);
+    setDemoMappingsConfirmed(false);
+    setDemoReviewAcknowledged(false);
+    setDemoWarningsAcknowledged(false);
     setApproved(false);
     setFields(proposed);
   };
@@ -1272,6 +1296,7 @@ const issues = useMemo(
     setValidationResult(null);
     setValidationFor(null);
     setDemoValidationResult(null);
+    setDemoWarningsAcknowledged(false);
     setValidationError("");
     try {
       const row = rows[selected];
@@ -1548,6 +1573,17 @@ const issues = useMemo(
     demoValidationResult.rowSnapshot === JSON.stringify(rows[selected]) &&
     demoValidationResult.mappingSnapshot === JSON.stringify(fields.map(({ source, target, approved }) => ({ source, target, approved }))) &&
     approved && fields.length > 0 && fields.every((field) => field.approved);
+  const demoJourneyProgress = getDemoJourneyProgress({
+    rowCount: rows.length,
+    scanReviewed: demoScanReviewed,
+    mappingCount: fields.length,
+    allMappingsApproved: fields.length > 0 && fields.every((field) => field.approved),
+    mappingsConfirmed: demoMappingsConfirmed,
+    reviewAcknowledged: demoReviewAcknowledged,
+    validationFresh: demoValidationIsFresh,
+    validationOutcome: demoValidationResult?.outcome ?? null,
+    warningsAcknowledged: demoWarningsAcknowledged,
+  });
   const currentValidationIsFresh = !!validationResult && !!validationFor &&
     validationFor.rowIndex === selected &&
     !!rows[selected] && !!fields.length &&
@@ -1886,31 +1922,29 @@ const issues = useMemo(
             {savedPatientStatusesReady ? (
             <div className="journey-steps">
               {(() => {
-                const mappingsConfirmed = fields.length > 0 && fields.every((field) => field.approved);
+                const mappingsConfirmed = isDemoMode ? demoJourneyProgress.map : fields.length > 0 && fields.every((field) => field.approved);
                 const selectedDraft = patientDrafts[selected];
-                const patientReviewComplete = !!selectedDraft && selectedDraft.status !== "stale" &&
-                  !selectedDraft.identityConflict && !selectedHasUnresolvedIssues && mappingsConfirmed;
+                const patientReviewComplete = isDemoMode ? demoJourneyProgress.review : !!selectedDraft && selectedDraft.status !== "stale" && !selectedDraft.identityConflict && !selectedHasUnresolvedIssues && mappingsConfirmed;
                 const canonicalPatientApproved = !!savedPatients[selected];
-                // A saved canonical Patient completes the journey only when no identity or data-quality issue remains.
-                const canonicalJourneyComplete = canonicalPatientApproved &&
-                  !selectedDraft?.identityConflict && !selectedHasUnresolvedIssues;
+                // A saved canonical Patient completes the authenticated journey only when no issue remains.
+                const canonicalJourneyComplete = !isDemoMode && canonicalPatientApproved && !selectedDraft?.identityConflict && !selectedHasUnresolvedIssues;
                 const steps = [
-                  { label: "Upload", done: !!importId, page: "Source data" },
-                  { label: "SCAN", done: !!importId, page: "SCAN" },
+                  { label: "Upload", done: isDemoMode ? demoJourneyProgress.upload : !!importId, page: "Source data" },
+                  { label: "SCAN", done: isDemoMode ? demoJourneyProgress.scan : !!importId, page: "SCAN" },
                   { label: "MAP", done: mappingsConfirmed, page: "MAP" },
                   { label: "Review", done: canonicalJourneyComplete || patientReviewComplete, page: "FHIR & validation" },
-                  { label: "Validate", done: canonicalJourneyComplete || currentValidationMatchesSelection, page: "FHIR & validation" },
+                  { label: "Validate", done: isDemoMode ? demoJourneyProgress.validate : canonicalJourneyComplete || currentValidationMatchesSelection, page: "FHIR & validation" },
                   { label: "Approval", done: canonicalJourneyComplete, page: "FHIR & validation" },
                   { label: "Send & monitor", done: false, page: "Transactions" },
                 ];
                 const firstIncomplete = steps.findIndex((step) => !step.done);
                 return steps.map((step, index) => {
                   const locked =
-                    (index === 1 && !importId) ||
-                    (index === 2 && !importId) ||
-                    (index === 3 && !canonicalJourneyComplete && !mappingsConfirmed) ||
-                    (index === 4 && !canonicalJourneyComplete && !patientReviewComplete) ||
-                    (index === 5 && !canonicalJourneyComplete && !currentValidationMatchesSelection) ||
+                    (index === 1 && (isDemoMode ? !demoJourneyProgress.upload : !importId)) ||
+                    (index === 2 && (isDemoMode ? !demoJourneyProgress.scan : !importId)) ||
+                    (index === 3 && !(isDemoMode ? demoJourneyProgress.map : canonicalJourneyComplete || mappingsConfirmed)) ||
+                    (index === 4 && !(isDemoMode ? demoJourneyProgress.review : canonicalJourneyComplete || patientReviewComplete)) ||
+                    (index === 5 && (isDemoMode || (!canonicalJourneyComplete && !currentValidationMatchesSelection))) ||
                     (index === 6);
                   const current = index === firstIncomplete && !locked;
                   return (
@@ -2551,7 +2585,7 @@ const issues = useMemo(
               <button className="secondary-btn" onClick={() => go("Source data")}>
                 Back to Source Data
               </button>
-              <button className="primary-btn" onClick={() => go("MAP")}>
+              <button className="primary-btn" onClick={() => { if (isDemoMode) setDemoScanReviewed(true); go("MAP"); }}>
                 Continue to MAP <ArrowRight size={16} />
               </button>
             </div>
@@ -2688,6 +2722,7 @@ const issues = useMemo(
                             if (!saved) return;
                           } else {
                             setApproved(true);
+                            if (isDemoMode) setDemoMappingsConfirmed(true);
                             setNotice(
                               "Mappings approved in this browser preview only. Sign in and persist the import and mapping decisions before saving a canonical Patient.",
                             );
@@ -2897,6 +2932,23 @@ const issues = useMemo(
                           )}
                           </>
                         )}
+                      </div>
+                    )}
+                    {isDemoMode && (
+                      <div className="panel demo-review-panel">
+                        <div className="panel-head">
+                          <div><h3>Human review · synthetic Patient</h3><p>Review the Patient preview, source values and any session-only corrections. This is not clinical approval or SATUSEHAT authorization.</p></div>
+                          <span className="status-chip">BROWSER ONLY</span>
+                        </div>
+                        {demoCorrectionHistory.filter(item => item.rowIndex === selected).map((item, index) => (
+                          <Finding key={`${item.createdAt}-${index}`} icon={Activity} tone="blue"
+                            title={`${item.targetField}: ${item.originalValue || "(blank)"} → ${item.correctedValue}`}
+                            detail={`Session correction · ${item.reason} · ${item.createdAt}`} />
+                        ))}
+                        <button type="button" className={demoReviewAcknowledged ? "secondary-btn" : "primary-btn"}
+                          onClick={() => setDemoReviewAcknowledged(true)} disabled={demoReviewAcknowledged}>
+                          {demoReviewAcknowledged ? "Patient preview reviewed" : "Acknowledge Patient preview review"}
+                        </button>
                       </div>
                     )}
                     {demoValidationIsFresh ? (
@@ -3670,11 +3722,33 @@ const issues = useMemo(
             ) : null}
             <div className="action-row">
               <button type="button" className="secondary-btn" disabled={correctionBusy} onClick={() => setShowSourceCorrection(false)}>Cancel</button>
-              <button type="button" className="primary-btn" disabled={correctionBusy || persisting || !workspace || !importId || !fields.some(f => f.target === correctionTarget && (f.approved || correctionTarget === "identifier")) || !correctionReason.trim() || (correctionTarget === "birthDate" && !!validateSourceBirthDate(correctionValue))} onClick={async () => {
+              <button type="button" className="primary-btn" disabled={correctionBusy || persisting || (!isDemoMode && (!workspace || !importId)) || !fields.some(f => f.target === correctionTarget && (f.approved || correctionTarget === "identifier")) || !correctionReason.trim() || (correctionTarget === "birthDate" && !!validateSourceBirthDate(correctionValue))} onClick={async () => {
                 const sourceField = fields.find(f => f.target === correctionTarget && (f.approved || correctionTarget === "identifier"))?.source ?? "";
                 const validationError = correctionTarget === "birthDate" ? validateSourceBirthDate(correctionValue) : !correctionValue.trim() ? "A corrected value is required." : "";
                 if (validationError) { setNotice(validationError); return; }
-                if (!workspace || !importId || !sourceField) { setNotice("Correction cannot be saved: clinic import or mapped source column is unavailable."); return; }
+                if (!sourceField) { setNotice("Correction cannot be saved: mapped source column is unavailable."); return; }
+                if (isDemoMode) {
+                  try {
+                    setCorrectionBusy(true);
+                    const result = applyDemoCorrection(rows, { rowIndex: selected, sourceField, targetField: correctionTarget, correctedValue: correctionValue, reason: correctionReason });
+                    setRows(result.rows);
+                    setDemoCorrectionHistory(current => [...current, result.correction]);
+                    setDemoValidationResult(null);
+                    setDemoWarningsAcknowledged(false);
+                    setDemoReviewAcknowledged(false);
+                    setValidation(false);
+                    setValidationResult(null);
+                    setValidationFor(null);
+                    setShowSourceCorrection(false);
+                    setNotice("Correction applied to this browser session only. Original value and reason are retained in the demo correction history. Run local validation again.");
+                  } catch (error) {
+                    setNotice("Demo correction could not be applied: " + getReadableError(error));
+                  } finally {
+                    setCorrectionBusy(false);
+                  }
+                  return;
+                }
+                if (!workspace || !importId) { setNotice("Correction cannot be saved: clinic import or authenticated workspace is unavailable."); return; }
                 try {
                   setCorrectionBusy(true);
                   const originalValue = String(rows[selected]?.[sourceField] ?? "");
