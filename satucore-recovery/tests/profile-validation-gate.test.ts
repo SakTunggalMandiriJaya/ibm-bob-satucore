@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   isCurrentSatusehatPatientProfileValidation,
   SATUSEHAT_PATIENT_PROFILE_URL,
@@ -53,5 +55,46 @@ describe("SATUSEHAT Patient profile SEND gate", () => {
     expect(isCurrentSatusehatPatientProfileValidation({ ...resource, resource_type: "Observation" }, evidence)).toBe(false);
     expect(isCurrentSatusehatPatientProfileValidation({ ...resource, fhir_version: "5.0.0" }, evidence)).toBe(false);
     expect(isCurrentSatusehatPatientProfileValidation(resource, { ...evidence, validator_version: "" })).toBe(false);
+  });
+});
+
+describe("SATUSEHAT profile validation persistence and SEND enforcement", () => {
+  const migration = readFileSync(join(
+    process.cwd(),
+    "supabase",
+    "migrations",
+    "20261129100000_satusehat_patient_profile_send_gate.sql",
+  ), "utf8");
+  const submit = readFileSync(join(
+    process.cwd(),
+    "supabase",
+    "functions",
+    "satusehat-patient-submit",
+    "index.ts",
+  ), "utf8");
+
+  it("persists the exact payload hash and evaluated profile URL set", () => {
+    expect(migration).toMatch(/add column if not exists payload_hash text/i);
+    expect(migration).toMatch(/add column if not exists profile_urls text\[\]/i);
+    expect(migration).toMatch(/validation_results_satusehat_profile_evidence/i);
+  });
+
+  it("prevents authenticated clients from forging trusted profile validation evidence", () => {
+    expect(migration).toMatch(/as restrictive[\s\S]*?for all[\s\S]*?to authenticated/i);
+    expect(migration).toMatch(/using \(validator <> 'satusehat-patient-profile'\)/i);
+    expect(migration).toMatch(/with check \(validator <> 'satusehat-patient-profile'\)/i);
+  });
+
+  it("checks the latest trusted validation record before any SATUSEHAT request", () => {
+    const lookup = submit.indexOf('.from("validation_results")');
+    const approval = submit.indexOf('.from("submission_approvals")');
+    const tokenRequest = submit.indexOf('fetch(tokenUrl');
+    const patientRequest = submit.indexOf('fetch(endpoint');
+    expect(lookup).toBeGreaterThan(-1);
+    expect(approval).toBeGreaterThan(lookup);
+    expect(tokenRequest).toBeGreaterThan(lookup);
+    expect(patientRequest).toBeGreaterThan(lookup);
+    expect(submit).toMatch(/order\("validated_at",\{ascending:false\}\)/);
+    expect(submit).toMatch(/satusehat_profile_validation_missing_or_stale/);
   });
 });
