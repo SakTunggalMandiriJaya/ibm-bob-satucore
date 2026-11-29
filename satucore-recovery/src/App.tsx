@@ -484,9 +484,10 @@ function App() {
     setTermRows([]);
   };
   useEffect(() => {
-    if (!supabase) return;
+    const authClient = supabase;
+    if (!authClient) return;
     let alive = true;
-    supabase.auth.getSession().then(async ({ data }) => {
+    authClient.auth.getSession().then(async ({ data }) => {
       if (!alive || !data.session) return;
 
       // Authentication and tenant authorization are the session gate.
@@ -496,7 +497,7 @@ function App() {
         w = await getWorkspace(data.session);
       } catch (error) {
         if (alive) {
-          await supabase.auth.signOut();
+          await authClient.auth.signOut();
           setNotice("Workspace access could not be verified: " + getReadableError(error));
         }
         return;
