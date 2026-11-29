@@ -125,18 +125,21 @@ values ('00000000-0000-0000-0000-000000000001','50000000-0000-0000-0000-00000000
 -- Authenticated users cannot update or delete trusted evidence already written by backend.
 set role authenticated;
 do $profile_gate$
+declare
+  v_rows integer;
 begin
-  begin
-    update public.validation_results set outcome='failed'
-     where validator='satusehat-patient-profile';
+  update public.validation_results set outcome='failed'
+   where validator='satusehat-patient-profile';
+  get diagnostics v_rows = row_count;
+  if v_rows <> 0 then
     raise exception 'ASSERTION FAILED: authenticated user modified trusted SATUSEHAT profile evidence';
-  exception when insufficient_privilege then null;
-  end;
-  begin
-    delete from public.validation_results where validator='satusehat-patient-profile';
+  end if;
+
+  delete from public.validation_results where validator='satusehat-patient-profile';
+  get diagnostics v_rows = row_count;
+  if v_rows <> 0 then
     raise exception 'ASSERTION FAILED: authenticated user deleted trusted SATUSEHAT profile evidence';
-  exception when insufficient_privilege then null;
-  end;
+  end if;
 end;
 $profile_gate$;
 reset role;
