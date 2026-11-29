@@ -528,7 +528,7 @@ function App() {
         }
       }
     });
-    const { data: listener } = supabase.auth.onAuthStateChange(
+    const { data: listener } = authClient.auth.onAuthStateChange(
       (_event, next) => {
         if (!next) {
           clearSessionData();
