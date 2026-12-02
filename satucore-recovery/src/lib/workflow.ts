@@ -1962,6 +1962,16 @@ export async function persistPatient(args: {
   }
 
   const validatedIssues = report.issues as PatientValidationIssue[]
+  const hasValidationErrors = validatedIssues.some(issue => issue.severity === 'error')
+  const hasValidationWarnings = validatedIssues.some(issue => issue.severity === 'warning')
+  if (
+    (report.outcome === 'passed' && validatedIssues.length !== 0) ||
+    (report.outcome === 'warning' && (hasValidationErrors || !hasValidationWarnings)) ||
+    report.outcome === 'failed' ||
+    hasValidationErrors
+  ) {
+    throw new Error('Patient validation is not eligible for human approval: resolve every error and retain only warning-level findings.')
+  }
 
   const sourceReference = `import_rows/${persistedSource.id}`
 
