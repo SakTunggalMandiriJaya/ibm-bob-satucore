@@ -222,6 +222,81 @@ begin
 end;
 $phase3$;
 
+-- A warning-only validation report is accepted for explicit human approval.
+-- This proves warning lifecycle parity without weakening error-level blocking.
+insert into public.data_imports(id, tenant_id, organization_id, source_system_id)
+values ('30000000-0000-0000-0000-000000000004','00000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000002','90000000-0000-0000-0000-000000000001');
+
+insert into public.import_rows(id, tenant_id, import_id, row_number, source_record_key, original_data)
+values ('20000000-0000-0000-0000-000000000004','00000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000004',1,'phase3-warning-approval-row','{"Name":"Warning Approval Patient"}');
+
+insert into public.field_mappings(id, tenant_id, import_id, target_resource, target_field, status, source_field)
+values ('70000000-0000-0000-0000-000000000006','00000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000004','Patient','name','approved','Name');
+
+insert into public.patient_draft_validation_reports(
+  id, tenant_id, import_id, import_row_id, row_number, validator,
+  validator_version, conformance_scope, outcome, issues, payload_hash,
+  input_hash, approved_mappings, created_by
+) values (
+  '60000000-0000-0000-0000-000000000004',
+  '00000000-0000-0000-0000-000000000001',
+  '30000000-0000-0000-0000-000000000004',
+  '20000000-0000-0000-0000-000000000004',
+  1, 'satucore-patient-local', '0.2.0',
+  'local_deterministic_checks; fhir_r4_structure_partial; satusehat_profile_not_executed',
+  'warning', '[{"code":"TEST_WARNING","severity":"warning","message":"Synthetic warning"}]'::jsonb,
+  repeat('e',64), repeat('f',64),
+  '[{"source":"Name","target":"name","approved":true}]'::jsonb,
+  '10000000-0000-0000-0000-000000000003'
+);
+
+insert into public.patient_drafts(
+  id, tenant_id, import_id, import_row_id, row_number, revision, status,
+  canonical_patient, fhir_patient, mapping_snapshot, payload_hash, input_hash,
+  validation_report_id, validated_at, created_by, updated_by
+) values (
+  '40000000-0000-0000-0000-000000000004',
+  '00000000-0000-0000-0000-000000000001',
+  '30000000-0000-0000-0000-000000000004',
+  '20000000-0000-0000-0000-000000000004',
+  1, 1, 'warning',
+  '{"local_mrn":"MRN-PHASE3-WARN-APPROVE","active":true,"name":[{"text":"Warning Approval Patient","use":"official"}],"birth_date":null,"administrative_gender":"unknown","telecom":[],"addresses":[],"source_identifiers":[],"provenance":{}}'::jsonb,
+  '{"resourceType":"Patient","active":true,"gender":"unknown","name":[{"use":"official","text":"Warning Approval Patient"}]}'::jsonb,
+  '[{"source":"Name","target":"name","approved":true}]'::jsonb,
+  repeat('e',64), repeat('f',64),
+  '60000000-0000-0000-0000-000000000004', now(),
+  '10000000-0000-0000-0000-000000000003',
+  '10000000-0000-0000-0000-000000000003'
+);
+
+select public.create_patient_from_validated_import(
+  '00000000-0000-0000-0000-000000000001',
+  '80000000-0000-0000-0000-000000000002',
+  '30000000-0000-0000-0000-000000000004',
+  '20000000-0000-0000-0000-000000000004',
+  '60000000-0000-0000-0000-000000000004',
+  '{"local_mrn":"MRN-PHASE3-WARN-APPROVE","active":true,"name":[{"text":"Warning Approval Patient","use":"official"}],"birth_date":null,"administrative_gender":"unknown","telecom":[],"addresses":[],"source_identifiers":[],"provenance":{}}'::jsonb,
+  '{"resourceType":"Patient","active":true,"gender":"unknown","name":[{"use":"official","text":"Warning Approval Patient"}]}'::jsonb,
+  '[{"code":"TEST_WARNING","severity":"warning","message":"Synthetic warning"}]'::jsonb,
+  repeat('e',64)
+);
+
+do $phase3$
+begin
+  if (select count(*) from public.patients where source_record_reference = 'import_rows/20000000-0000-0000-0000-000000000004') <> 1 then
+    raise exception 'ASSERTION FAILED: warning-only Patient approval did not create exactly one Patient';
+  end if;
+  if not exists (
+    select 1 from public.audit_logs
+     where action = 'canonical_patient_created'
+       and metadata->>'validation_outcome' = 'warning'
+       and metadata->>'validation_report_id' = '60000000-0000-0000-0000-000000000004'
+  ) then
+    raise exception 'ASSERTION FAILED: warning approval outcome was not captured in audit lineage';
+  end if;
+end;
+$phase3$;
+
 -- A second warning draft with two NIK identifiers must be rejected as ambiguous.
 insert into public.data_imports(id, tenant_id, organization_id, source_system_id)
 values ('30000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000002','90000000-0000-0000-0000-000000000001');
