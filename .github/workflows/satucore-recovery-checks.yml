@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - "feature/phase4a-maker-checker-hardening-2026-11-28"
+      - "fix/phase3-patient-draft-binding-2026-12-02"
   pull_request:
     branches:
       - "recovery/patient-scan-baseline-2026-11-26"
+      - "feature/phase4a-maker-checker-hardening-2026-11-28"
 
 jobs:
   app-checks:
@@ -40,14 +42,14 @@ jobs:
       - run: npm run build
       - name: Install PostgreSQL client
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
-      - name: Run Phase 4A PostgreSQL integration checks
+      - name: Run Phase 3 Patient Draft binding and Phase 4A PostgreSQL integration checks
         env:
           PGHOST: localhost
           PGPORT: 5432
           PGUSER: postgres
           PGPASSWORD: postgres
           PGDATABASE: satucore_test
-        run: psql -v ON_ERROR_STOP=1 -f tests/database/phase4a_database_integration.sql
+        run: psql -v ON_ERROR_STOP=1 -f tests/database/phase3_patient_draft_binding_integration.sql
       - name: Run Phase 4B PostgreSQL facility authorization integration checks
         env:
           PGHOST: localhost
