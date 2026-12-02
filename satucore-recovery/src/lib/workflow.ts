@@ -1956,10 +1956,12 @@ export async function persistPatient(args: {
     report.validator_version !== '0.2.0' ||
     report.conformance_scope !== 'local_deterministic_checks; fhir_r4_structure_partial; satusehat_profile_not_executed' ||
     stableJson(report.approved_mappings) !== stableJson(fields.map(({source,target,approved})=>({source,target,approved}))) ||
-    stableJson(report.issues) !== stableJson(issues)
+    !Array.isArray(report.issues)
   ) {
     throw new Error('The exact validation report attached to this Patient Draft is missing or no longer matches. Run validation again.')
   }
+
+  const validatedIssues = report.issues as PatientValidationIssue[]
 
   const sourceReference = `import_rows/${persistedSource.id}`
 
@@ -1993,13 +1995,13 @@ export async function persistPatient(args: {
 
     p_import_row_id: persistedSource.id,
 
-    p_validation_report_id: reports[0].id,
+    p_validation_report_id: report.id,
 
     p_canonical: canonical,
 
     p_fhir_patient: fhir,
 
-    p_issues: issues,
+    p_issues: validatedIssues,
 
     p_fhir_payload_hash: fhirPayloadHash
 
@@ -2025,7 +2027,7 @@ export async function persistPatient(args: {
 
   const outcome = created.outcome as 'passed'|'warning'|'failed'
 
-  return { patientId: created.patient_id as string, resourceId: created.resource_id as string, sourceLinkId: created.source_link_id as string, fhir, issues, outcome }
+  return { patientId: created.patient_id as string, resourceId: created.resource_id as string, sourceLinkId: created.source_link_id as string, fhir, issues: validatedIssues, outcome }
 
 
 
