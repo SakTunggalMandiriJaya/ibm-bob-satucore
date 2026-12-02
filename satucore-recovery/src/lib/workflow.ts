@@ -1495,7 +1495,11 @@ export function validatePatientLocally(row: SourceRow, fields: Mapping[]): Patie
 
   const gender = rawValue('gender').toLowerCase()
 
-  if (gender && !['m','male','f','female','other','unknown'].includes(gender)) {
+  if (!gender) {
+
+    issues.push({ code: 'GENDER_MISSING', severity: 'error', message: 'Administrative gender is required for SATUSEHAT Patient readiness. Verify it from the authoritative source; do not infer or silently default it.', path: 'Patient.gender' })
+
+  } else if (!['m','male','f','female','other','unknown'].includes(gender)) {
 
     issues.push({ code: 'GENDER_INVALID', severity: 'error', message: 'Administrative gender must map to male, female, other or unknown.', path: 'Patient.gender' })
 
