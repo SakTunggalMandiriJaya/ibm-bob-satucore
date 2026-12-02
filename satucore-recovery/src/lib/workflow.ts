@@ -1908,17 +1908,58 @@ export async function persistPatient(args: {
 
   if (fields.length === 0 || fields.some(field => !field.approved)) throw new Error('Patient mappings are not currently approved. Run mapping review again.')
 
-  const { data: reports, error: reportError } = await db.from('patient_draft_validation_reports').select('id, outcome, payload_hash, input_hash, validator, validator_version, approved_mappings')
+  // Patient creation must use the exact validation report attached to the
+  // authoritative persisted Patient Draft, never the newest matching report.
+  const { data: persistedDraft, error: draftError } = await db.from('patient_drafts')
+    .select('id, status, validation_report_id, validated_at, payload_hash, input_hash, mapping_snapshot, canonical_patient, fhir_patient')
+    .eq('tenant_id', w.tenantId)
+    .eq('import_id', importId)
+    .eq('import_row_id', persistedSource.id)
+    .maybeSingle()
 
-    .eq('tenant_id', w.tenantId).eq('import_id', importId).eq('import_row_id', persistedSource.id)
+  if (draftError) throw draftError
+  if (
+    !persistedDraft ||
+    !['validated', 'warning'].includes(persistedDraft.status) ||
+    !persistedDraft.validation_report_id ||
+    !persistedDraft.validated_at
+  ) {
+    throw new Error('A current persisted, validated Patient Draft is required. Save and validate the draft again.')
+  }
+  if (
+    persistedDraft.payload_hash !== actualPayloadHash ||
+    persistedDraft.input_hash !== actualInputHash ||
+    stableJson(persistedDraft.mapping_snapshot) !== stableJson(fields.map(({source,target,approved})=>({source,target,approved}))) ||
+    stableJson(persistedDraft.canonical_patient) !== stableJson(canonical) ||
+    stableJson(persistedDraft.fhir_patient) !== stableJson(fhir)
+  ) {
+    throw new Error('The persisted Patient Draft no longer matches the current source, mappings or payload. Reload and validate again.')
+  }
 
-    .eq('payload_hash', actualPayloadHash).eq('input_hash', actualInputHash).eq('outcome', 'passed')
-
-    .order('created_at', {ascending:false}).limit(1)
+  const expectedOutcome = persistedDraft.status === 'validated' ? 'passed' : 'warning'
+  const { data: report, error: reportError } = await db.from('patient_draft_validation_reports')
+    .select('id, row_number, outcome, issues, payload_hash, input_hash, validator, validator_version, conformance_scope, approved_mappings')
+    .eq('id', persistedDraft.validation_report_id)
+    .eq('tenant_id', w.tenantId)
+    .eq('import_id', importId)
+    .eq('import_row_id', persistedSource.id)
+    .eq('row_number', rowNumber)
+    .eq('outcome', expectedOutcome)
+    .maybeSingle()
 
   if (reportError) throw reportError
-
-  if (!reports?.length || reports[0].validator !== 'satucore-patient-local' || reports[0].validator_version !== '0.2.0' || JSON.stringify(reports[0].approved_mappings) !== JSON.stringify(fields.map(({source,target,approved})=>({source,target,approved})))) throw new Error('No current passing validation report matches this source row and approved mapping state. Run validation again.')
+  if (
+    !report ||
+    report.payload_hash !== actualPayloadHash ||
+    report.input_hash !== actualInputHash ||
+    report.validator !== 'satucore-patient-local' ||
+    report.validator_version !== '0.2.0' ||
+    report.conformance_scope !== 'local_deterministic_checks; fhir_r4_structure_partial; satusehat_profile_not_executed' ||
+    stableJson(report.approved_mappings) !== stableJson(fields.map(({source,target,approved})=>({source,target,approved}))) ||
+    stableJson(report.issues) !== stableJson(issues)
+  ) {
+    throw new Error('The exact validation report attached to this Patient Draft is missing or no longer matches. Run validation again.')
+  }
 
   const sourceReference = `import_rows/${persistedSource.id}`
 
