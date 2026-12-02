@@ -1576,11 +1576,11 @@ const issues = useMemo(
     : patientDrafts[selected]?.identityConflict?.status === "request_failed" ? "Retry identity review"
     : savedPatients[selected] ? "Canonical Patient saved"
     : !importId ? "Save source import first"
-    : !patientDrafts[selected] || patientDrafts[selected]?.status === "stale" ? "Save Patient Draft"
+    : !patientDrafts[selected] || patientDrafts[selected]?.status === "stale" ? "Run validation"
     : validationResult && currentValidationIsFresh && validationResult.outcome === "failed" ? "Review validation report"
     : currentValidationMatchesSelection
       ? validationResult?.outcome === "warning" ? "Draft validated · warnings need approval" : "Draft validated"
-    : selectedHasUnresolvedIssues ? "Review Patient issues"
+    : selectedHasUnresolvedIssues ? "Run validation"
     : "Run validation";
 
   const runPatientAction = async () => {
@@ -1623,19 +1623,11 @@ const issues = useMemo(
         : draft.auditWarning
           ? `Patient Draft revision ${draft.revision} saved, but audit logging returned a warning: ${draft.auditWarning}`
           : `Patient Draft revision ${draft.revision} saved. No canonical Patient or SATUSEHAT resource was created.`);
-      if (selectedHasUnresolvedIssues) {
-        go("FHIR & validation");
-        return;
-      }
     } catch (error) {
       setNotice("Patient Draft could not be saved: " + getReadableError(error));
       return;
     } finally {
       setPersisting(false);
-    }
-    if (selectedHasUnresolvedIssues) {
-      go("FHIR & validation");
-      return;
     }
     if (currentValidationMatchesSelection) {
       setNotice("This Patient Draft passed local validation and is ready for explicit human approval. Use Approve & Save Canonical Patient to persist it. No SATUSEHAT submission was made.");
@@ -2749,6 +2741,7 @@ const issues = useMemo(
                       { target: "gender" as const, label: "Administrative gender", value: String(rows[selected]?.[fields.find(f => f.target === "gender" && f.approved)?.source ?? ""] ?? "") },
                     ]).map((field) => {
                       const issue = selectedCorrectionIssues[field.target];
+                      const hasMapping = fields.some((mapping) => mapping.target === field.target);
                       const hasApprovedMapping = fields.some((mapping) => mapping.target === field.target && mapping.approved);
                       const isProblem = !!issue || !field.value.trim();
                       const status = isProblem ? (field.target === "identifier" ? "warning" : "error") : "valid";
@@ -2757,7 +2750,7 @@ const issues = useMemo(
                           key={field.target}
                           type="button"
                           className={`patient-field-tab ${status}`}
-                          disabled={(!isProblem && field.target !== "gender") || !hasApprovedMapping}
+                          disabled={field.target === "gender" ? !hasMapping : !isProblem || !hasApprovedMapping}
                           aria-label={`${field.label}: ${field.target === "gender" ? "edit administrative gender" : isProblem ? "needs correction" : "correct"}`}
                           onClick={() => openPatientSourceCorrection(field.target, selected)}
                         >
