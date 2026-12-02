@@ -62,7 +62,7 @@ create table public.audit_logs (
   metadata jsonb not null
 );
 
-grant select on public.field_mappings to authenticated;
+grant select, insert on public.field_mappings to authenticated;
 grant select, insert, update on public.patients, public.patient_identifiers,
   public.patient_source_links, public.fhir_resources, public.validation_results,
   public.audit_logs to authenticated;
