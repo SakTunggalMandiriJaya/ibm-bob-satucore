@@ -1,8 +1,9 @@
 -- Phase 3 exact Patient Draft binding integration checks.
--- Reuses the disposable Phase 4A PostgreSQL fixture, then replaces the RPC
--- with the Phase 3 correction and exercises positive and negative paths.
+-- Reuses the disposable Phase 4A PostgreSQL fixture, then applies the
+-- forward-ordered Phase 3 invalidation migration and exact-draft RPC correction.
 \set ON_ERROR_STOP on
 \ir phase4a_database_integration.sql
+\ir ../../supabase/migrations/20261202110000_phase3_patient_draft_input_invalidation.sql
 \ir ../../supabase/migrations/20261202120000_bind_patient_creation_to_exact_validated_draft.sql
 
 -- The Phase 4A minimal fixture omits source_field although the application
