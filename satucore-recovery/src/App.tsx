@@ -2757,8 +2757,8 @@ const issues = useMemo(
                           key={field.target}
                           type="button"
                           className={`patient-field-tab ${status}`}
-                          disabled={!isProblem || !hasApprovedMapping}
-                          aria-label={`${field.label}: ${isProblem ? "needs correction" : "correct"}`}
+                          disabled={(!isProblem && field.target !== "gender") || !hasApprovedMapping}
+                          aria-label={`${field.label}: ${field.target === "gender" ? "edit administrative gender" : isProblem ? "needs correction" : "correct"}`}
                           onClick={() => openPatientSourceCorrection(field.target, selected)}
                         >
                           <span>{field.label}</span>
