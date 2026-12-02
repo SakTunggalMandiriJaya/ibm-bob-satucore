@@ -63,6 +63,22 @@ create table public.audit_logs (
   metadata jsonb not null
 );
 
+-- Match production least privilege: validation reports are append-only.
+revoke all on public.patient_draft_validation_reports from authenticated;
+grant select, insert on public.patient_draft_validation_reports to authenticated;
+
+-- Prove the RPC works without UPDATE/DELETE privileges on the report table.
+do $phase3_privileges$
+begin
+  if not has_table_privilege('authenticated', 'public.patient_draft_validation_reports', 'SELECT')
+     or not has_table_privilege('authenticated', 'public.patient_draft_validation_reports', 'INSERT')
+     or has_table_privilege('authenticated', 'public.patient_draft_validation_reports', 'UPDATE')
+     or has_table_privilege('authenticated', 'public.patient_draft_validation_reports', 'DELETE') then
+    raise exception 'ASSERTION FAILED: validation report privileges do not match append-only contract';
+  end if;
+end;
+$phase3_privileges$;
+
 grant select, insert on public.field_mappings to authenticated;
 grant select, insert, update on public.patients, public.patient_identifiers,
   public.patient_source_links, public.fhir_resources, public.validation_results,
