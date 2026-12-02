@@ -5,6 +5,7 @@
 \ir phase4a_database_integration.sql
 \ir ../../supabase/migrations/20261202110000_phase3_patient_draft_input_invalidation.sql
 \ir ../../supabase/migrations/20261202120000_bind_patient_creation_to_exact_validated_draft.sql
+\ir ../../supabase/migrations/20261202130000_phase3_validation_report_read_only_lock_fix.sql
 
 -- The Phase 4A minimal fixture omits source_field although the application
 -- and live field_mappings contract expose it. Add it for the Phase 3 check.
