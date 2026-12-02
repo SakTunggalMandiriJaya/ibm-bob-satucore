@@ -1966,7 +1966,7 @@ const issues = useMemo(
                           ? "Patient review is complete. Run validation against this exact saved draft revision and approved mapping set."
                           : savedPatients[selected]
                             ? "Canonical Patient is saved. It has not been sent to SATUSEHAT; submission remains disabled pending verified authorization and facility scope."
-                            : patientDrafts[selected]?.status === "warning"
+                            : validationResult?.outcome === "warning"
                               ? "Validation completed with warnings and no errors. Review findings, then use Approve & Save Canonical Patient for explicit human approval; SATUSEHAT sending remains disabled."
                               : "Validation passed for this draft revision. Use Approve & Save Canonical Patient for explicit human approval; SATUSEHAT sending remains disabled."}</span>
             </div>
