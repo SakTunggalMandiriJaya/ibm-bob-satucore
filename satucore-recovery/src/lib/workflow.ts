@@ -1748,7 +1748,7 @@ export async function restorePatientDraftValidation(args: {
   if (!w.userId || !w.tenantId || !fields.length || fields.some(f => !f.approved)) return null
 
   const draft = await getPatientDraft({ workspace: w, importId, rowNumber })
-  if (!draft || draft.status !== 'validated' || !draft.validation_report_id || draft.identityConflict) return null
+  if (!draft || !['validated', 'warning'].includes(draft.status) || !draft.validation_report_id || draft.identityConflict) return null
 
   const db = client()
 
@@ -1801,11 +1801,15 @@ export async function restorePatientDraftValidation(args: {
 
   const { fhir } = normalizePatient(effectiveRow, fields)
   const issues = validatePatientLocally(effectiveRow, fields)
-  if (issues.length) return null
+  const outcome = issues.some(issue => issue.severity === 'error')
+    ? 'failed'
+    : issues.some(issue => issue.severity === 'warning') ? 'warning' : 'passed'
+  if (outcome !== (draft.status === 'validated' ? 'passed' : 'warning')) return null
 
   const { payloadHash, inputHash } = await patientDraftHashes(effectiveRow, fields)
   if (draft.payload_hash !== payloadHash || draft.input_hash !== inputHash) return null
 
+  const expectedOutcome = draft.status === 'validated' ? 'passed' : 'warning'
   const { data: report, error: reportError } = await db.from('patient_draft_validation_reports')
     .select('id, tenant_id, import_id, import_row_id, row_number, validator, validator_version, conformance_scope, outcome, issues, payload_hash, input_hash, approved_mappings')
     .eq('id', draft.validation_report_id)
@@ -1813,12 +1817,12 @@ export async function restorePatientDraftValidation(args: {
     .eq('import_id', importId)
     .eq('import_row_id', source.id)
     .eq('row_number', rowNumber)
-    .eq('outcome', 'passed')
+.eq('outcome', expectedOutcome)
     .maybeSingle()
   if (reportError) throw reportError
   if (!report) return null
 
-  const expectedIssues: PatientValidationIssue[] = []
+  const expectedIssues = issues as PatientValidationIssue[]
   if (
     report.validator !== 'satucore-patient-local' ||
     report.validator_version !== '0.2.0' ||
@@ -1832,7 +1836,7 @@ export async function restorePatientDraftValidation(args: {
   return {
     payloadHash,
     inputHash,
-    outcome: 'passed',
+    outcome,
     issues: expectedIssues,
     validator: report.validator,
     validatorVersion: report.validator_version,
