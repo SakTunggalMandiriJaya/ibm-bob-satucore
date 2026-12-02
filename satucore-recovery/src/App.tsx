@@ -132,7 +132,7 @@ const guess = (s: string): Field => {
       0.98,
     ],
     [
-      /^(sex|gender|jeniskelamin)$/,
+      /^(sex|gender|administrativegender|jeniskelamin)$/,
       "gender",
       0.97,
     ],
