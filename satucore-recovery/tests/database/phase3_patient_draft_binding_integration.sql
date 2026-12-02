@@ -5,6 +5,12 @@
 \ir phase4a_database_integration.sql
 \ir ../../supabase/migrations/20261202120000_bind_patient_creation_to_exact_validated_draft.sql
 
+-- The Phase 4A minimal fixture omits source_field although the application
+-- and live field_mappings contract expose it. Add it for the Phase 3 check.
+alter table public.field_mappings add column source_field text;
+update public.field_mappings set source_field='Name'
+ where id='70000000-0000-0000-0000-000000000001';
+
 create table public.patients (
   id uuid primary key default gen_random_uuid(),
   tenant_id uuid not null,
@@ -183,8 +189,8 @@ values ('30000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-00000000
 insert into public.import_rows(id, tenant_id, import_id, row_number, source_record_key, original_data)
 values ('20000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000003',1,'phase3-warning-row','{"Name":"Warning Patient"}');
 
-insert into public.field_mappings(id, tenant_id, import_id, target_resource, target_field, status)
-values ('70000000-0000-0000-0000-000000000005','00000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000003','Patient','name','approved');
+insert into public.field_mappings(id, tenant_id, import_id, target_resource, target_field, status, source_field)
+values ('70000000-0000-0000-0000-000000000005','00000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000003','Patient','name','approved','Name');
 
 insert into public.patient_draft_validation_reports(
   id, tenant_id, import_id, import_row_id, row_number, validator,
