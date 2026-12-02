@@ -1047,6 +1047,9 @@ const issues = useMemo(
     birthDate: selectedBirthDateIssue,
     gender: selectedGenderIssue,
   };
+  const genderCorrectionError = correctionTarget === "gender" && !["M", "MALE", "F", "FEMALE", "OTHER", "UNKNOWN"].includes(correctionValue.trim().toUpperCase())
+    ? "Select M, F, OTHER or UNKNOWN using the authoritative source."
+    : "";
   const correctionLabel = correctionTarget === "name"
     ? "Patient name"
     : correctionTarget === "identifier"
@@ -1807,6 +1810,7 @@ const issues = useMemo(
           .record-list::-webkit-scrollbar-thumb{background:#c9c3d8;border-radius:8px}
           .record-list::-webkit-scrollbar-track{background:transparent}
           .source-correction-modal textarea{width:100%;box-sizing:border-box;border:1px solid var(--border,#ddd);border-radius:9px;padding:11px;font:inherit;resize:vertical;margin:5px 0 13px}
+          .source-correction-modal select{width:100%;box-sizing:border-box;border:1px solid #e5e1ed;border-radius:8px;padding:11px;font:inherit;font-size:11px;color:#383249;background:#fff;margin:5px 0 13px}
           .source-correction-modal input[readonly]{background:#f4f2f8;color:#625d70}
           .source-correction-blocker{display:block;margin:0 0 12px;padding:10px 12px;border:1px solid #ead6a5;border-radius:9px;background:#fff9e9;color:#76551a;font-size:12px;line-height:1.5}
           @media(max-width:760px){.topbar{top:0}.workflow-journey{top:58px;padding:10px 14px}.journey-steps{grid-template-columns:repeat(4,minmax(0,1fr))}.journey-next{font-size:9px}.journey-guidance{margin-left:0}.patient-field-status{top:calc(58px + 118px);padding:6px 0}.record-list{max-height:42vh;min-height:160px}}
@@ -3658,7 +3662,17 @@ const issues = useMemo(
             <label>Original imported value</label>
             <input readOnly value={String(rows[selected]?.[fields.find(f => f.target === correctionTarget && (f.approved || correctionTarget === "identifier"))?.source ?? ""] ?? "")} />
             <label>Corrected {correctionTarget === "name" ? "Patient name" : correctionTarget === "identifier" ? "MRN / Patient identifier" : correctionTarget === "birthDate" ? "date of birth" : "administrative gender"}</label>
-            <input value={correctionValue} onChange={(e) => setCorrectionValue(e.target.value)} placeholder={correctionTarget === "birthDate" ? "YYYY-MM-DD" : correctionTarget === "identifier" ? "Enter verified MRN" : correctionTarget === "gender" ? "M, F, OTHER or UNKNOWN" : "Enter corrected Patient name"} />
+            {correctionTarget === "gender" ? (
+              <select aria-label="Corrected administrative gender" value={["M", "F", "OTHER", "UNKNOWN"].includes(correctionValue.trim().toUpperCase()) ? correctionValue.trim().toUpperCase() : ""} onChange={(e) => setCorrectionValue(e.target.value)}>
+                <option value="">Select verified gender</option>
+                <option value="M">M · Male</option>
+                <option value="F">F · Female</option>
+                <option value="OTHER">OTHER</option>
+                <option value="UNKNOWN">UNKNOWN</option>
+              </select>
+            ) : (
+              <input value={correctionValue} onChange={(e) => setCorrectionValue(e.target.value)} placeholder={correctionTarget === "birthDate" ? "YYYY-MM-DD" : correctionTarget === "identifier" ? "Enter verified MRN" : "Enter corrected Patient name"} />
+            )}
             <label>Reason / evidence</label>
             <textarea value={correctionReason} onChange={(e) => setCorrectionReason(e.target.value)} placeholder="Explain the source document or reason supporting this correction." rows={3} />
             {!workspace || !importId || !fields.some(f => f.target === correctionTarget && (f.approved || correctionTarget === "identifier")) ? (
@@ -3671,14 +3685,16 @@ const issues = useMemo(
               </small>
             ) : !correctionReason.trim() ? (
               <small className="source-correction-blocker" role="status">Enter the reason or source evidence to enable saving.</small>
-             ) : correctionTarget === "birthDate" && validateSourceBirthDate(correctionValue) ? (
+             ) : genderCorrectionError ? (
+              <small className="source-correction-blocker" role="status">{genderCorrectionError}</small>
+            ) : correctionTarget === "birthDate" && validateSourceBirthDate(correctionValue) ? (
               <small className="source-correction-blocker" role="status">{validateSourceBirthDate(correctionValue)}</small>
             ) : null}
             <div className="action-row">
               <button type="button" className="secondary-btn" disabled={correctionBusy} onClick={() => setShowSourceCorrection(false)}>Cancel</button>
-              <button type="button" className="primary-btn" disabled={correctionBusy || persisting || !workspace || !importId || !fields.some(f => f.target === correctionTarget && (f.approved || correctionTarget === "identifier")) || !correctionReason.trim() || (correctionTarget === "birthDate" && !!validateSourceBirthDate(correctionValue))} onClick={async () => {
+              <button type="button" className="primary-btn" disabled={correctionBusy || persisting || !workspace || !importId || !fields.some(f => f.target === correctionTarget && (f.approved || correctionTarget === "identifier")) || !correctionReason.trim() || !!genderCorrectionError || (correctionTarget === "birthDate" && !!validateSourceBirthDate(correctionValue))} onClick={async () => {
                 const sourceField = fields.find(f => f.target === correctionTarget && (f.approved || correctionTarget === "identifier"))?.source ?? "";
-                const validationError = correctionTarget === "birthDate" ? validateSourceBirthDate(correctionValue) : !correctionValue.trim() ? "A corrected value is required." : "";
+                const validationError = correctionTarget === "birthDate" ? validateSourceBirthDate(correctionValue) : correctionTarget === "gender" ? genderCorrectionError : !correctionValue.trim() ? "A corrected value is required." : "";
                 if (validationError) { setNotice(validationError); return; }
                 if (!workspace || !importId || !sourceField) { setNotice("Correction cannot be saved: clinic import or mapped source column is unavailable."); return; }
                 try {
