@@ -16,6 +16,8 @@ describe('local Patient draft validation', () => {
   it('warns when source identifier is missing', () => expect(codes({ ...row, mrn: '' })).toContain('SOURCE_IDENTIFIER_MISSING'))
   it('rejects impossible calendar dates', () => expect(codes({ ...row, dob: '2025-02-29' })).toContain('BIRTH_DATE_INVALID'))
   it('rejects future dates', () => expect(codes({ ...row, dob: '2999-01-01' })).toContain('BIRTH_DATE_FUTURE'))
+  it('blocks missing administrative gender instead of silently accepting the FHIR fallback', () => expect(codes({ ...row, gender: '' })).toContain('GENDER_MISSING'))
+  it('blocks gender when its source mapping has not been approved', () => expect(codes(row, fields.map(field => field.target === 'gender' ? { ...field, approved: false } : field))).toContain('GENDER_MISSING'))
   it('rejects invalid administrative gender', () => expect(codes({ ...row, gender: 'nonbinary' })).toContain('GENDER_INVALID'))
   it('maps validation statuses to audit_logs outcomes accepted by the database', () => {
     expect(validationAuditOutcome('passed')).toBe('success')
