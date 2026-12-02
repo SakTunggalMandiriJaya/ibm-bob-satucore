@@ -5,9 +5,11 @@ on:
     branches:
       - "feature/phase4a-maker-checker-hardening-2026-11-28"
       - "fix/phase3-patient-draft-binding-2026-12-02"
+      - "fix/phase3-report-read-privilege-2026-12-02"
   pull_request:
     branches:
       - "recovery/patient-scan-baseline-2026-11-26"
+      - "fix/phase3-patient-draft-binding-2026-12-02"
       - "feature/phase4a-maker-checker-hardening-2026-11-28"
 
 jobs:
