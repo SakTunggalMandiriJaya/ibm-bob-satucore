@@ -1817,7 +1817,7 @@ export async function restorePatientDraftValidation(args: {
     .eq('import_id', importId)
     .eq('import_row_id', source.id)
     .eq('row_number', rowNumber)
-.eq('outcome', expectedOutcome)
+    .eq('outcome', expectedOutcome)
     .maybeSingle()
   if (reportError) throw reportError
   if (!report) return null
