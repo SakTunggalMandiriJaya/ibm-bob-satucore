@@ -297,6 +297,74 @@ begin
 end;
 $phase3$;
 
+-- A warning report containing any error severity must remain blocked.
+insert into public.data_imports(id, tenant_id, organization_id, source_system_id)
+values ('30000000-0000-0000-0000-000000000005','00000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000002','90000000-0000-0000-0000-000000000001');
+
+insert into public.import_rows(id, tenant_id, import_id, row_number, source_record_key, original_data)
+values ('20000000-0000-0000-0000-000000000005','00000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000005',1,'phase3-warning-error-row','{"Name":"Blocked Warning Patient"}');
+
+insert into public.field_mappings(id, tenant_id, import_id, target_resource, target_field, status, source_field)
+values ('70000000-0000-0000-0000-000000000007','00000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000005','Patient','name','approved','Name');
+
+insert into public.patient_draft_validation_reports(
+  id, tenant_id, import_id, import_row_id, row_number, validator,
+  validator_version, conformance_scope, outcome, issues, payload_hash,
+  input_hash, approved_mappings, created_by
+) values (
+  '60000000-0000-0000-0000-000000000005',
+  '00000000-0000-0000-0000-000000000001',
+  '30000000-0000-0000-0000-000000000005',
+  '20000000-0000-0000-0000-000000000005',
+  1, 'satucore-patient-local', '0.2.0',
+  'local_deterministic_checks; fhir_r4_structure_partial; satusehat_profile_not_executed',
+  'warning', '[{"code":"TEST_ERROR","severity":"error","message":"Synthetic blocking error"},{"code":"TEST_WARNING","severity":"warning","message":"Synthetic warning"}]'::jsonb,
+  repeat('1',64), repeat('2',64),
+  '[{"source":"Name","target":"name","approved":true}]'::jsonb,
+  '10000000-0000-0000-0000-000000000003'
+);
+
+insert into public.patient_drafts(
+  id, tenant_id, import_id, import_row_id, row_number, revision, status,
+  canonical_patient, fhir_patient, mapping_snapshot, payload_hash, input_hash,
+  validation_report_id, validated_at, created_by, updated_by
+) values (
+  '40000000-0000-0000-0000-000000000005',
+  '00000000-0000-0000-0000-000000000001',
+  '30000000-0000-0000-0000-000000000005',
+  '20000000-0000-0000-0000-000000000005',
+  1, 1, 'warning',
+  '{"local_mrn":"MRN-PHASE3-WARN-ERROR","active":true,"name":[{"text":"Blocked Warning Patient","use":"official"}],"birth_date":null,"administrative_gender":"unknown","telecom":[],"addresses":[],"source_identifiers":[],"provenance":{}}'::jsonb,
+  '{"resourceType":"Patient","active":true,"gender":"unknown","name":[{"use":"official","text":"Blocked Warning Patient"}]}'::jsonb,
+  '[{"source":"Name","target":"name","approved":true}]'::jsonb,
+  repeat('1',64), repeat('2',64),
+  '60000000-0000-0000-0000-000000000005', now(),
+  '10000000-0000-0000-0000-000000000003',
+  '10000000-0000-0000-0000-000000000003'
+);
+
+do $phase3$
+begin
+  begin
+    perform public.create_patient_from_validated_import(
+      '00000000-0000-0000-0000-000000000001',
+      '80000000-0000-0000-0000-000000000002',
+      '30000000-0000-0000-0000-000000000005',
+      '20000000-0000-0000-0000-000000000005',
+      '60000000-0000-0000-0000-000000000005',
+      '{"local_mrn":"MRN-PHASE3-WARN-ERROR","active":true,"name":[{"text":"Blocked Warning Patient","use":"official"}],"birth_date":null,"administrative_gender":"unknown","telecom":[],"addresses":[],"source_identifiers":[],"provenance":{}}'::jsonb,
+      '{"resourceType":"Patient","active":true,"gender":"unknown","name":[{"use":"official","text":"Blocked Warning Patient"}]}'::jsonb,
+      '[{"code":"TEST_ERROR","severity":"error","message":"Synthetic blocking error"},{"code":"TEST_WARNING","severity":"warning","message":"Synthetic warning"}]'::jsonb,
+      repeat('1',64)
+    );
+    raise exception 'ASSERTION FAILED: warning report containing an error was approved';
+  exception when others then
+    if sqlerrm = 'ASSERTION FAILED: warning report containing an error was approved' then raise; end if;
+    if sqlerrm not like '%Patient validation report issues or outcome are inconsistent%' then raise; end if;
+  end;
+end;
+$phase3$;
+
 -- A second warning draft with two NIK identifiers must be rejected as ambiguous.
 insert into public.data_imports(id, tenant_id, organization_id, source_system_id)
 values ('30000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000002','90000000-0000-0000-0000-000000000001');
