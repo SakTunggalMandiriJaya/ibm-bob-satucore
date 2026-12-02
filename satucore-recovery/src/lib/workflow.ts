@@ -1972,6 +1972,12 @@ export async function persistPatient(args: {
   ) {
     throw new Error('Patient validation is not eligible for human approval: resolve every error and retain only warning-level findings.')
   }
+  if (
+    (report.outcome === 'passed' && persistedDraft.status !== 'validated') ||
+    (report.outcome === 'warning' && persistedDraft.status !== 'warning')
+  ) {
+    throw new Error('Patient Draft status does not match the exact validation report outcome. Save and validate the current draft again.')
+  }
 
   const sourceReference = `import_rows/${persistedSource.id}`
 
