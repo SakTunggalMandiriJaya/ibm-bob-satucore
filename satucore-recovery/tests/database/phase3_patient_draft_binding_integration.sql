@@ -124,6 +124,28 @@ update public.patient_drafts
 set role authenticated;
 set request.jwt.claim.sub = '10000000-0000-0000-0000-000000000003';
 
+-- A report ID other than the one bound to the persisted draft must fail.
+do $phase3$
+begin
+  begin
+    perform public.create_patient_from_validated_import(
+      '00000000-0000-0000-0000-000000000001',
+      '80000000-0000-0000-0000-000000000002',
+      '30000000-0000-0000-0000-000000000001',
+      '20000000-0000-0000-0000-000000000001',
+      '60000000-0000-0000-0000-000000000099',
+      '{"local_mrn":"MRN-PHASE3-001","active":true,"name":[{"text":"Synthetic Patient","use":"official"}],"birth_date":null,"administrative_gender":"unknown","telecom":[],"addresses":[],"source_identifiers":[],"provenance":{}}'::jsonb,
+      '{"resourceType":"Patient","active":true,"gender":"unknown","name":[{"use":"official","text":"Synthetic Patient"}]}'::jsonb,
+      '[]'::jsonb, repeat('a',64)
+    );
+    raise exception 'ASSERTION FAILED: wrong validation report ID was accepted';
+  exception when others then
+    if sqlerrm = 'ASSERTION FAILED: wrong validation report ID was accepted' then raise; end if;
+    if sqlerrm not like '%not currently validated against the supplied report%' then raise; end if;
+  end;
+end;
+$phase3$;
+
 -- A tampered canonical payload must fail even when the report is valid.
 do $phase3$
 begin
