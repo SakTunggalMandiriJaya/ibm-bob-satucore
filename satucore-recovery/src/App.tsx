@@ -1317,7 +1317,7 @@ const issues = useMemo(
         setDraftRevisions(current => ({ ...current, [selected]: revisions }));
       }
       setValidationResult(result);
-      setValidation(result.outcome === "passed");
+      setValidation(result.outcome === "passed" || result.outcome === "warning");
       setActive("VALIDATE");
       setValidationFor({
         rowIndex: selected,
@@ -1326,7 +1326,7 @@ const issues = useMemo(
         rowSnapshot: JSON.stringify(row),
         mappingSnapshot: JSON.stringify(fields.map(({ source, target, approved }) => ({ source, target, approved }))),
       });
-      setNotice(`Local Patient validation ${result.outcome}.${result.auditWarning ? " Audit warning: " + result.auditWarning : ""} SATUSEHAT profile validation not yet executed.`);
+      setNotice(`Local Patient validation ${result.outcome}.${result.outcome === "warning" ? " Warning-only findings may proceed only after explicit human approval." : ""}${result.auditWarning ? " Audit warning: " + result.auditWarning : ""} SATUSEHAT profile validation not yet executed.`);
     } catch (error) {
       const message = "Validation could not be completed: " + getReadableError(error);
       setValidation(false);
@@ -1491,7 +1491,7 @@ const issues = useMemo(
         message: "The canonical Patient, FHIR draft, validation result and audit record were persisted.",
         action: `Validation outcome: ${result.outcome}. No SATUSEHAT submission was made.`,
       });
-      setNotice(`Canonical Patient persisted for source row ${rowIndex + 1}. No SATUSEHAT submission was made.`);
+      setNotice(`Canonical Patient persisted for source row ${rowIndex + 1} with validation outcome ${result.outcome}. Explicit human approval was recorded. No SATUSEHAT submission was made.`);
     } catch (err) {
       const rawMessage = getReadableError(err);
       const lowerMessage = rawMessage.toLowerCase();
@@ -1556,12 +1556,15 @@ const issues = useMemo(
     validationFor.inputHash === validationResult.inputHash &&
     validationFor.payloadHash === validationResult.payloadHash;
   const currentValidationMatchesSelection = !isDemoMode && !!validationResult && currentValidationIsFresh &&
-    validationResult.outcome === "passed" && validation && !isValidating &&
-    patientDrafts[selected]?.status === "validated" && !patientDrafts[selected]?.identityConflict &&
+    (validationResult.outcome === "passed" || validationResult.outcome === "warning") &&
+    validation && !isValidating &&
+    patientDrafts[selected]?.status === (validationResult.outcome === "passed" ? "validated" : "warning") &&
+    !patientDrafts[selected]?.identityConflict &&
     patientDrafts[selected]?.payload_hash === validationResult.payloadHash &&
     patientDrafts[selected]?.input_hash === validationResult.inputHash;
   const selectedHasBlockingIssues = patientChecks.issues.some(issue => issue.severity === "error");
-  const selectedHasUnresolvedIssues = selectedHasBlockingIssues || patientChecks.issues.some(issue => issue.severity === "warning");
+  // Warning-only reports may proceed to explicit human approval; errors remain blocking.
+  const selectedHasUnresolvedIssues = selectedHasBlockingIssues;
   const patientActionLabel = isDemoMode
     ? isValidating ? "Validating…" : demoValidationIsFresh ? `Demo checks · ${demoValidationResult?.outcome.toUpperCase()}` : "Run local validation"
     : persisting ? "Saving…"
@@ -1571,8 +1574,9 @@ const issues = useMemo(
     : savedPatients[selected] ? "Canonical Patient saved"
     : !importId ? "Save source import first"
     : !patientDrafts[selected] || patientDrafts[selected]?.status === "stale" ? "Save Patient Draft"
-    : validationResult && currentValidationIsFresh && validationResult.outcome !== "passed" ? "Review validation report"
-    : currentValidationMatchesSelection ? "Draft validated"
+    : validationResult && currentValidationIsFresh && validationResult.outcome === "failed" ? "Review validation report"
+    : currentValidationMatchesSelection
+      ? validationResult?.outcome === "warning" ? "Draft validated · warnings need approval" : "Draft validated"
     : selectedHasUnresolvedIssues ? "Review Patient issues"
     : "Run validation";
 
@@ -3021,7 +3025,7 @@ const issues = useMemo(
                           title={patientDrafts[selected]?.identityConflict ? "Resolve the pending identity review before proceeding" : patientDrafts[selected]?.status === "validated" ? "Open SATUSEHAT staging connectivity settings" : "Save and validate this Patient Draft first"}
                           onClick={() => go("Settings")}
                         >
-                          {patientDrafts[selected]?.status === "validated" ? "Sandbox readiness" : "Sandbox not ready"} <LockKeyhole size={15} />
+                          {["validated", "warning"].includes(patientDrafts[selected]?.status ?? "") ? "Sandbox readiness" : "Sandbox not ready"} <LockKeyhole size={15} />
                         </button>
                       </div>
                       {saveFeedback?.rowIndex === selected && (
