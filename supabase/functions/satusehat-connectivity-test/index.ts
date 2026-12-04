@@ -6,14 +6,13 @@ import {
   canRunAction,
   isActiveMembershipForTenant,
   isKnownAction,
-  isPermittedIdentifierSystem,
   summarizePatientResponse,
-  redactDiagnostic
+  redactDiagnostic,
+  validateConnectivityActionInput
 } from "./policy.mjs";
 
 const BASE = "https://api-satusehat-stg.dto.kemkes.go.id";
 const FHIR = `${BASE}/fhir-r4/v1`;
-const NIK_SYSTEM = "https://fhir.kemkes.go.id/id/nik";
 
 // CORS is required for browser calls from the SATUCORE localhost app.
 // This endpoint does not use cookie authentication: every operation still
@@ -195,7 +194,13 @@ Deno.serve(async (req: Request) => {
 
   const admin = createClient(supabaseUrl, serviceKey);
 
-  const input = await req.json().catch(() => ({}));
+  const parsedInput: unknown = await req.json().catch(() => ({}));
+  const input: Record<string, unknown> =
+    parsedInput !== null &&
+    typeof parsedInput === "object" &&
+    !Array.isArray(parsedInput)
+      ? parsedInput as Record<string, unknown>
+      : {};
 
   const tenantId = String(input.tenant_id ?? "").trim();
   const action = String(input.action ?? ACTIONS.PREFLIGHT).trim();
@@ -214,7 +219,7 @@ Deno.serve(async (req: Request) => {
   ): Promise<boolean> => {
     const now = new Date().toISOString();
 
-    const { error } = await admin
+    const { data, error } = await admin
       .from("satusehat_connections")
       .update({
         connection_status: status,
@@ -222,9 +227,11 @@ Deno.serve(async (req: Request) => {
         updated_at: now
       })
       .eq("id", connectionId)
-      .eq("tenant_id", tenantId);
+      .eq("tenant_id", tenantId)
+      .select("id")
+      .maybeSingle();
 
-    return !error;
+    return !error && Boolean(data?.id);
   };
 
   const { data: membership, error: membershipError } =
@@ -348,6 +355,22 @@ Deno.serve(async (req: Request) => {
       403,
       "blocked",
       { reason: "role_not_authorized" }
+    );
+  }
+
+  const validatedInput = validateConnectivityActionInput(action, input);
+
+  if (!validatedInput.ok) {
+    return auditedResponse(
+      {
+        success: false,
+        action,
+        stage: "validation",
+        error: validatedInput.error
+      },
+      400,
+      "blocked",
+      { reason: validatedInput.reason }
     );
   }
 
@@ -625,34 +648,8 @@ Deno.serve(async (req: Request) => {
     if (
       action === ACTIONS.PATIENT_SEARCH_BY_IDENTIFIER
     ) {
-      const identifier = String(
-        input.identifier ?? ""
-      ).trim();
-
-      const system = String(
-        input.system ?? NIK_SYSTEM
-      ).trim();
-
-      if (
-        !identifier ||
-        !isPermittedIdentifierSystem(system)
-      ) {
-        return auditedResponse(
-          {
-            success: false,
-            action,
-            checks,
-            error: "An authorized synthetic test identifier and documented SATUSEHAT identifier system are required."
-          },
-          400,
-          "blocked",
-          { reason: "invalid_identifier_request" },
-          connection.id
-        );
-      }
-
       const query = new URLSearchParams({
-        identifier: `${system}|${identifier}`
+        identifier: `${validatedInput.system}|${validatedInput.identifier}`
       });
 
       const result = await fhirRequest(
@@ -684,27 +681,8 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const ihs = String(
-      input.ihs_number ?? ""
-    ).trim();
-
-    if (!ihs) {
-      return auditedResponse(
-        {
-          success: false,
-          action,
-          checks,
-          error: "ihs_number is required."
-        },
-        400,
-        "blocked",
-        { reason: "missing_ihs_number" },
-        connection.id
-      );
-    }
-
     const result = await fhirRequest(
-      `Patient/${encodeURIComponent(ihs)}`,
+      `Patient/${encodeURIComponent(validatedInput.ihs)}`,
       authResult.token
     );
 
