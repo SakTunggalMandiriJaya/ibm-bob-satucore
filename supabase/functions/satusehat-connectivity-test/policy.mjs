@@ -57,6 +57,6 @@ export function redactDiagnostic(value, secrets = []) {
     if (secret) text = text.split(secret).join("[redacted]");
   }
   return text
-    .replace(/(client_secret|client_id|access_token|refresh_token|authorization)(\s*[:=]\s*["']?)[^\s,"'&<}]*/gi, "$1$2[redacted]")
-    .replace(/Bearer\s+[^\s"'<>]+/gi, "Bearer [redacted]");
+    .replace(/Bearer\s+[^\s"'<>]+/gi, "Bearer [redacted]")
+    .replace(/(client_secret|client_id|access_token|refresh_token|authorization)(["']?\s*[:=]\s*["']?)[^\s,"'&<}]*/gi, "$1$2[redacted]");
 }
