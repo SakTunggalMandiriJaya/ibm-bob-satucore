@@ -2,7 +2,7 @@ export const NIK_SYSTEM = "https://fhir.kemkes.go.id/id/nik";
 export const IHS_SYSTEM = "https://fhir.kemkes.go.id/id/ihs-number";
 
 export function isValidNik(value: unknown): value is string {
-  return typeof value === "string" && /^\\d{16}$/.test(value);
+  return typeof value === "string" && /^[0-9]{16}$/.test(value);
 }
 
 export function extractIhsNumbers(bundle: any): string[] {
