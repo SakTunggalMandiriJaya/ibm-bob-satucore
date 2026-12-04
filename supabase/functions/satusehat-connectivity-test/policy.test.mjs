@@ -33,20 +33,20 @@ test("rejects mislabeled MPI action and minimizes Patient results", () => {
 });
 
 test("requires identifier and explicit permitted system", () => {
-  assert.deepEqual(validateConnectivityActionInput(ACTIONS.PATIENT_SEARCH_BY_IDENTIFIER,{identifier:" SYNTHETIC-001 ",system:" https://fhir.kemkes.go.id/id/nik "}),{ok:true,identifier:"SYNTHETIC-001",system:"https://fhir.kemkes.go.id/id/nik"});
+  assert.deepEqual(validateConnectivityActionInput(ACTIONS.PATIENT_SEARCH_BY_IDENTIFIER,{identifier:" SYNTHETIC-001 ",system:" https://fhir.kemkes.go.id/id/nik "}),{ok:true,identifier:"SYNTHETIC-001",system:"https://fhir.kemkes.go.id/id/nik",ihs:""});
   assert.equal(validateConnectivityActionInput(ACTIONS.PATIENT_SEARCH_BY_IDENTIFIER,{system:"https://fhir.kemkes.go.id/id/nik"}).reason,"missing_identifier");
   assert.equal(validateConnectivityActionInput(ACTIONS.PATIENT_SEARCH_BY_IDENTIFIER,{identifier:"SYNTHETIC-001"}).reason,"invalid_identifier_system");
   assert.equal(validateConnectivityActionInput(ACTIONS.PATIENT_SEARCH_BY_IDENTIFIER,{identifier:"SYNTHETIC-001",system:"https://example.invalid/id/nik"}).ok,false);
 });
 
 test("requires IHS number for Patient GET and trims it", () => {
-  assert.deepEqual(validateConnectivityActionInput(ACTIONS.PATIENT_GET,{ihs_number:" P-123456 "}),{ok:true,ihs:"P-123456"});
+  assert.deepEqual(validateConnectivityActionInput(ACTIONS.PATIENT_GET,{ihs_number:" P-123456 "}),{ok:true,identifier:"",system:"",ihs:"P-123456"});
   assert.equal(validateConnectivityActionInput(ACTIONS.PATIENT_GET,{}).reason,"missing_ihs_number");
   assert.equal(validateConnectivityActionInput(ACTIONS.PATIENT_GET,{ihs_number:" "}).ok,false);
 });
 
 test("does not impose Patient identifier requirements on preflight", () => {
-  assert.deepEqual(validateConnectivityActionInput(ACTIONS.PREFLIGHT,{}),{ok:true});
+  assert.deepEqual(validateConnectivityActionInput(ACTIONS.PREFLIGHT,{}),{ok:true,identifier:"",system:"",ihs:""});
 });
 
 test("validates Patient input before pending audit, connection lookup and OAuth", () => {
