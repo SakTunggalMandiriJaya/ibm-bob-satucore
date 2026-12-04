@@ -1,10 +1,9 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { NIK_SYSTEM, IHS_SYSTEM, classifyPatientSearch, extractIhsNumbers, isValidNik } from "./policy.ts";
 
 const BASE = "https://api-satusehat-stg.dto.kemkes.go.id";
 const FHIR = `${BASE}/fhir-r4/v1`;
-const NIK_SYSTEM = "https://fhir.kemkes.go.id/id/nik";
-const IHS_SYSTEM = "https://fhir.kemkes.go.id/id/ihs-number";
 const ALLOWED_ROLES = new Set(["tenant_admin", "clinic_admin", "data_manager", "clinician", "reviewer"]);
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -54,21 +53,9 @@ async function searchPatientByNik(nik: string, token: string): Promise<PatientSe
     throw new Error("Sandbox returned an unexpected Patient search response.");
   }
 
-  const ihs = new Set<string>();
-  for (const entry of body.entry) {
-    const patient = entry?.resource;
-    if (patient?.resourceType !== "Patient") continue;
-    const identifiers = Array.isArray(patient.identifier) ? patient.identifier : [];
-    const fromIdentifier = identifiers
-      .filter((item: any) => item?.system === IHS_SYSTEM && typeof item?.value === "string")
-      .map((item: any) => item.value.trim())
-      .filter((value: string) => value.length > 0);
-    const patientId = typeof patient.id === "string" ? patient.id.trim() : "";
-    const candidates = fromIdentifier.length ? fromIdentifier : (patientId ? [patientId] : []);
-    for (const value of candidates) ihs.add(value);
-  }
+  const ihsNumbers = extractIhsNumbers(body);
+  return { count: Number.isInteger(body.total) ? body.total : body.entry.length, ihsNumbers };
 
-  return { count: Number.isInteger(body.total) ? body.total : body.entry.length, ihsNumbers: [...ihs] };
 }
 
 Deno.serve(async (req: Request) => {
@@ -210,11 +197,12 @@ Deno.serve(async (req: Request) => {
     const result = await searchPatientByNik(nik, token);
 
     if (action === "lookup") {
-      if (result.count === 0 || result.ihsNumbers.length === 0) {
+      const matchOutcome = classifyPatientSearch(result.count, result.ihsNumbers);
+      if (matchOutcome === "not_found") {
         await audit("success", { match_count: 0, outcome: "not_found", connection_id: connection.id });
         return reply({ success: true, action, outcome: "not_found", match_count: 0, ihs_number: null, can_start_create_review: true });
       }
-      if (result.count !== 1 || result.ihsNumbers.length !== 1) {
+      if (matchOutcome === "manual_review") {
         await audit("manual_review", { match_count: result.count, distinct_ihs_count: result.ihsNumbers.length, connection_id: connection.id });
         return reply({ success: true, action, outcome: "manual_review", match_count: result.count, ihs_number: null, can_confirm_match: false });
       }
