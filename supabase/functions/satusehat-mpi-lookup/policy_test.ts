@@ -24,12 +24,13 @@ Deno.test("extracts official IHS identifier from a FHIR Patient Bundle", () => {
   assertEquals(extractIhsNumbers(bundle), ["P02478375538"]);
 });
 
-Deno.test("uses Patient.id only when official IHS identifier is absent", () => {
+Deno.test("does not infer IHS from Patient.id when official identifier is absent", () => {
   const bundle = {
     resourceType: "Bundle",
     entry: [{ resource: { resourceType: "Patient", id: "P02478375538", identifier: [] } }]
   };
-  assertEquals(extractIhsNumbers(bundle), ["P02478375538"]);
+  assertEquals(extractIhsNumbers(bundle), []);
+  assertEquals(classifyPatientSearch(1, []), "manual_review");
 });
 
 Deno.test("ignores non-Patient entries and deduplicates IHS values", () => {
