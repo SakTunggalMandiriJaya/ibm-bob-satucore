@@ -50,16 +50,6 @@ export function summarizePatientResponse(body) {
 }
 
 
-/** Redact credential-like values from provider diagnostics before logging or returning them. */
-export function redactDiagnostic(value, secrets = []) {
-  let text = String(value ?? "").slice(0, 500);
-  for (const secret of secrets) {
-    if (secret) text = text.split(secret).join("[redacted]");
-  }
-  return text
-    .replace(/Bearer\s+[^\s"'<>]+/gi, "Bearer [redacted]")
-    .replace(/(client_secret|client_id|access_token|refresh_token|authorization)(["']?\s*[:=]\s*["']?)[^\s,"'&<}]*/gi, "$1$2[redacted]");
-}
 
 export function validateConnectivityActionInput(action, input = {}) {
   if (action === ACTIONS.PATIENT_SEARCH_BY_IDENTIFIER) {
@@ -93,7 +83,7 @@ export function redactDiagnostic(value, secrets = []) {
     if (secret) text = text.split(secret).join("[redacted]");
   }
   return text
-    .replace(/(authorization["']?\\s*[:=]\\s*["']?)(?:Bearer\\s+)?[^\\s,"'&<}]*/gi, "$1Bearer [redacted]")
-    .replace(/Bearer\\s+[^\\s"'<>]+/gi, "Bearer [redacted]")
-    .replace(/(client_secret|client_id|access_token|refresh_token)(["']?\\s*[:=]\\s*["']?)[^\\s,"'&<}]*/gi, "$1$2[redacted]");
+    .replace(/(authorization["']?\s*[:=]\s*["']?)(?:Bearer\s+)?[^\s,"'&<}]*/gi, "$1Bearer [redacted]")
+    .replace(/Bearer\s+[^\s"'<>]+/gi, "Bearer [redacted]")
+    .replace(/(client_secret|client_id|access_token|refresh_token)(["']?\s*[:=]\s*["']?)[^\s,"'&<}]*/gi, "$1$2[redacted]");
 }
