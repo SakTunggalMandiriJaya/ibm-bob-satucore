@@ -60,3 +60,40 @@ export function redactDiagnostic(value, secrets = []) {
     .replace(/Bearer\s+[^\s"'<>]+/gi, "Bearer [redacted]")
     .replace(/(client_secret|client_id|access_token|refresh_token|authorization)(["']?\s*[:=]\s*["']?)[^\s,"'&<}]*/gi, "$1$2[redacted]");
 }
+
+export function validateConnectivityActionInput(action, input = {}) {
+  if (action === ACTIONS.PATIENT_SEARCH_BY_IDENTIFIER) {
+    const identifier = String(input?.identifier ?? "").trim();
+    const system = String(input?.system ?? "").trim();
+
+    if (!identifier) {
+      return { ok: false, reason: "missing_identifier", error: "identifier is required." };
+    }
+    if (!system || !isPermittedIdentifierSystem(system)) {
+      return { ok: false, reason: "invalid_identifier_system", error: "A documented SATUSEHAT identifier system is required." };
+    }
+    return { ok: true, identifier, system };
+  }
+
+  if (action === ACTIONS.PATIENT_GET) {
+    const ihs = String(input?.ihs_number ?? "").trim();
+    if (!ihs) {
+      return { ok: false, reason: "missing_ihs_number", error: "ihs_number is required." };
+    }
+    return { ok: true, ihs };
+  }
+
+  return { ok: true };
+}
+
+/** Redact credential-like values from provider diagnostics before logging or returning them. */
+export function redactDiagnostic(value, secrets = []) {
+  let text = String(value ?? "").slice(0, 500);
+  for (const secret of secrets) {
+    if (secret) text = text.split(secret).join("[redacted]");
+  }
+  return text
+    .replace(/(authorization["']?\\s*[:=]\\s*["']?)(?:Bearer\\s+)?[^\\s,"'&<}]*/gi, "$1Bearer [redacted]")
+    .replace(/Bearer\\s+[^\\s"'<>]+/gi, "Bearer [redacted]")
+    .replace(/(client_secret|client_id|access_token|refresh_token)(["']?\\s*[:=]\\s*["']?)[^\\s,"'&<}]*/gi, "$1$2[redacted]");
+}
