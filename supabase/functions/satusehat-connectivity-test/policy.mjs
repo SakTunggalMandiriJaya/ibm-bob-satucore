@@ -62,7 +62,7 @@ export function validateConnectivityActionInput(action, input = {}) {
     if (!system || !isPermittedIdentifierSystem(system)) {
       return { ok: false, reason: "invalid_identifier_system", error: "A documented SATUSEHAT identifier system is required." };
     }
-    return { ok: true, identifier, system };
+    return { ok: true, identifier, system, ihs: "" };
   }
 
   if (action === ACTIONS.PATIENT_GET) {
@@ -70,10 +70,10 @@ export function validateConnectivityActionInput(action, input = {}) {
     if (!ihs) {
       return { ok: false, reason: "missing_ihs_number", error: "ihs_number is required." };
     }
-    return { ok: true, ihs };
+    return { ok: true, identifier: "", system: "", ihs };
   }
 
-  return { ok: true };
+  return { ok: true, identifier: "", system: "", ihs: "" };
 }
 
 /** Redact credential-like values from provider diagnostics before logging or returning them. */
