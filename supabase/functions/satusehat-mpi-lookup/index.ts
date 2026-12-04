@@ -143,6 +143,7 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
     if (patientError) return reply({ success: false, stage: "patient_scope", error: "Could not load the tenant Patient." }, 500);
     if (!patient || !patient.active) return reply({ success: false, stage: "patient_scope", error: "Active Patient record not found in this tenant." }, 404);
+    if (!patient.organization_id) return reply({ success: false, stage: "facility", error: "Patient must be associated with a facility Organization before MPI lookup." }, 409);
 
     const { data: nikRows, error: nikError } = await admin
       .from("patient_identifiers")
@@ -204,6 +205,7 @@ Deno.serve(async (req: Request) => {
       return reply({ success: false, stage: "credentials", error: "Sandbox credential references are not configured in Edge Function Secrets." }, 409);
     }
 
+    await audit("pending", { operation: action, connection_id: connection.id });
     const token = await getSandboxToken(clientId, clientSecret);
     const result = await searchPatientByNik(nik, token);
 
@@ -221,7 +223,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const selectedIhs = String(input.ihs_number ?? "").trim();
-    if (!/^P[A-Za-z0-9]{5,24}$/.test(selectedIhs)) {
+    if (!/^[A-Za-z0-9]{1,64}$/.test(selectedIhs)) {
       await audit("blocked", { reason: "selected_ihs_format_invalid", connection_id: connection.id });
       return reply({ success: false, stage: "confirmation", error: "A valid SATUSEHAT IHS Number is required." }, 400);
     }
@@ -242,6 +244,8 @@ Deno.serve(async (req: Request) => {
       await audit("blocked", { reason: "ihs_already_linked_to_another_local_patient", connection_id: connection.id });
       return reply({ success: false, stage: "identity_conflict", error: "This IHS Number is already linked to another local Patient. Manual identity resolution is required." }, 409);
     }
+
+    await audit("confirmation_pending", { connection_id: connection.id, confirmation_method: "fresh_mpi_lookup_and_explicit_user_confirmation" });
 
     if (existing) {
       const { error: updateError } = await admin.from("patient_identifiers")
