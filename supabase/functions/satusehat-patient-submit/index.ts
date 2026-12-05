@@ -99,6 +99,11 @@ Deno.serve(async (req) => {
   const {data:org,error:orgErr}=await admin.from("organizations").select("id,tenant_id,satusehat_organization_id,active").eq("id",patientRecord.organization_id).eq("tenant_id",tenantId).maybeSingle();
   if (orgErr || !org?.active || !org.satusehat_organization_id) return reply({success:false,stage:"facility_scope",error:"Active facility and SATUSEHAT Organization ID are required"},409);
   if (connection.connection_status!=="tested") return reply({success:false,stage:"connection_preflight",error:"Run and pass the Sandbox connectivity preflight before Patient submission"},409);
+  if (!connection.client_id_reference || !connection.client_secret_reference) return reply({success:false,stage:"credentials",error:"Sandbox credential references are not configured for this facility"},409);
+  const clientId=Deno.env.get(connection.client_id_reference);
+  const clientSecret=Deno.env.get(connection.client_secret_reference);
+  if (!clientId || !clientSecret) return reply({success:false,stage:"credentials",error:"Configured Sandbox credential references are not present in Edge Function Secrets"},409);
+  const credentialFingerprint=await sha256(clientId+":"+clientSecret);
   const verifiedScopesRaw=Deno.env.get("SATUSEHAT_VERIFIED_FACILITY_SCOPES") ?? "";
   let verifiedScopes:Record<string,string[]>={};
   try { verifiedScopes=JSON.parse(verifiedScopesRaw); } catch { verifiedScopes={}; }
@@ -164,6 +169,7 @@ Deno.serve(async (req) => {
       fhir_resource_id:resourceId,
       approval_id:approvalId,
       payload_hash:actualHash,
+      credential_fingerprint:credentialFingerprint,
       idempotency_key:idempotencyKey,
       iat:nowSeconds,
       exp:nowSeconds+60
