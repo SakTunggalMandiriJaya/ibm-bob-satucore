@@ -119,7 +119,7 @@ Deno.serve(async (req) => {
   };
   try {
     patientRequestStarted=true;
-    const bridgeResponse=await fetch(awsBridgeUrl,{method:"POST",headers:{Authorization:authHeader,"Content-Type":"application/json","x-satucore-tenant-id":tenantId,"x-satucore-organization-id":org.satusehat_organization_id},body:JSON.stringify({patient:resource.payload}),redirect:"error",signal:AbortSignal.timeout(29000)});
+    const bridgeResponse=await fetch(awsBridgeUrl,{method:"POST",headers:{Authorization:authHeader,"Content-Type":"application/json","x-satucore-tenant-id":tenantId,"x-satucore-organization-id":org.satusehat_organization_id},body:JSON.stringify({patient:resource.payload}),redirect:"error",signal:AbortSignal.timeout(45000)});
     const bridgeBody=await safeJson(bridgeResponse);
     if (bridgeBody?.stage==="oauth") {
       await finish("failed",{response_status:Number(bridgeBody.upstream_status??bridgeResponse.status),error_code:"oauth_failed",error_message_sanitized:"SATUSEHAT Sandbox OAuth2 request failed in AWS bridge"});
