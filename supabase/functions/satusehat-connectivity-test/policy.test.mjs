@@ -80,3 +80,18 @@ test("redacts credential-like values in HTML excerpts and caps output", () => {
   assert.equal(out.includes("html-bearer"),false);
   assert.equal(redactDiagnostic("x".repeat(700)).length,500);
 });
+
+test("redacts credentials beyond the former 500-character cutoff before truncating", () => {
+  const secret="late-boundary-secret";
+  const out=redactDiagnostic("x".repeat(495)+secret+" trailing diagnostic", [secret]);
+  assert.equal(out.includes(secret),false);
+  assert.equal(out.length,500);
+  assert.equal(out.includes("[redacted]"),true);
+});
+
+test("redacts a credential-like field that begins at the former truncation boundary", () => {
+  const secret="late-token-value";
+  const out=redactDiagnostic("x".repeat(492)+' access_token="'+secret+'" trailing', []);
+  assert.equal(out.includes(secret),false);
+  assert.equal(out.length,500);
+});
