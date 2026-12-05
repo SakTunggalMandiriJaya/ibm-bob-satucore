@@ -34,6 +34,15 @@ class AuthorizerTests(unittest.TestCase):
         self.assertEqual(result["context"]["tenant_id"], "tenant-1")
 
     @patch.object(authorizer, "_request_json")
+    def test_denies_unauthorized_role(self, request):
+        request.side_effect = [
+            (200, {"id": "user-1"}),
+            (200, [{"tenant_id": "tenant-1", "user_id": "user-1", "role": "auditor", "status": "active"}]),
+        ]
+        result = authorizer.lambda_handler({"headers": {"authorization": "Bearer token", "x-satucore-tenant-id": "tenant-1"}}, None)
+        self.assertFalse(result["isAuthorized"])
+
+    @patch.object(authorizer, "_request_json")
     def test_denies_inactive_membership(self, request):
         request.side_effect = [
             (200, {"id": "user-1"}),
