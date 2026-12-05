@@ -238,8 +238,8 @@ def lambda_handler(event, context):
                 json.dumps(patient, separators=(",", ":"), ensure_ascii=False).encode("utf-8"),
                 {
                     "authorization": "Bearer " + str(token_body["access_token"]),
-                    "content-type": "application/fhir+json",
-                    "accept": "application/fhir+json",
+                    "content-type": "application/json",
+                    "accept": "application/json",
                 },
                 timeout=18,
             )
