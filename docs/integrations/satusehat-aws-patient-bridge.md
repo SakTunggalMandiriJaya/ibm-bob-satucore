@@ -13,7 +13,7 @@ The approved request path is:
 5. It creates a short-lived HS256 assertion (60-second lifetime) binding the user, role, tenant, local Organization, SATUSEHAT Organization ID, FHIR resource ID, approval ID, exact payload hash and idempotency key.
 6. API Gateway `POST /patient-submit` invokes the Lambda Authorizer and then the Patient Bridge.
 7. The Authorizer verifies the Supabase bearer token, active membership, allowed role and active tenant. It returns trusted user/tenant/role context.
-8. The Bridge independently verifies the signed assertion, matches it to the API Gateway authorizer context and facility header, and recomputes the Patient payload hash. It rejects missing, expired, altered, or mismatched assertions before reading SATUSEHAT credentials or making an outbound request.
+8. The Bridge independently verifies the signed assertion, matches it to the API Gateway authorizer context and facility header, recomputes the Patient payload hash, and compares the AWS credential fingerprint with the fingerprint of the connection credentials used by Supabase preflight. It rejects missing, expired, altered, or mismatched assertions/credentials before making an outbound request.
 9. Only then does the Bridge retrieve the tenant-specific Sandbox secret, obtain an OAuth2 token and POST the approved FHIR R4 Patient.
 10. The Edge Function persists the actual upstream status, minimized response/IHS number, resource status and audit. An unknown network outcome must be reconciled; never automatically retry.
 
@@ -37,7 +37,7 @@ The assertion is a server-to-server authorization proof, not a substitute for th
   - `ORGANIZATION_SECRET_MAP`: JSON mapping each local SATUCORE Organization UUID to the corresponding facility's Secrets Manager secret ARN or name. This selects credentials by the Patient's verified facility, not merely by tenant.
   - `BRIDGE_ASSERTION_SECRET_ARN`: exact Secrets Manager ARN/name containing the shared assertion secret as a plain SecretString.
   - Optional `SATUSEHAT_CLIENT_ID_KEY` and `SATUSEHAT_CLIENT_SECRET_KEY` if the tenant secret JSON uses non-default property names.
-- The selected facility credential JSON contains `client_id` and `client_secret` (or the configured property names). The mapping is keyed by local Organization UUID so one tenant can safely operate multiple facilities with separate SATUSEHAT credentials.
+- The selected facility credential JSON contains `client_id` and `client_secret` (or the configured property names). The mapping is keyed by local Organization UUID so one tenant can safely operate multiple facilities with separate SATUSEHAT credentials. The Edge Function signs a SHA-256 fingerprint of its configured connection credentials; the Bridge verifies the selected AWS secret has the same fingerprint before requesting OAuth.
 - Execution role: `SATUCORE-SATUSEHAT-PatientBridgeRole`. It needs `secretsmanager:GetSecretValue` only for the two configured tenant Sandbox secrets and the dedicated bridge-assertion secret, plus the existing scoped CloudWatch Logs permissions. Do not grant broad Secrets Manager access.
 - The Authorizer role must not receive SATUSEHAT credentials or the assertion secret.
 - Do not add a Supabase service-role key or AWS access keys to the browser or Patient Bridge.
