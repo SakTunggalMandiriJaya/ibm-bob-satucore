@@ -193,5 +193,43 @@ class PatientBridgeTests(unittest.TestCase):
             patient_bridge._verify_assertion(token, SECRET)
 
 
+    @patch.object(patient_bridge, "_post")
+    @patch.object(patient_bridge, "_read_secret", return_value=("client-id", "client-secret"))
+    @patch.object(patient_bridge, "_read_assertion_secret", return_value=SECRET)
+    def test_2xx_without_patient_id_is_outcome_unknown(self, _assertion_secret, _read_secret, post):
+        post.side_effect = [
+            (200, {"access_token": "synthetic-access-token"}),
+            (201, {"resourceType": "Patient"}),
+        ]
+        result = patient_bridge.lambda_handler(_event(), None)
+        body = json.loads(result["body"])
+        self.assertEqual(result["statusCode"], 502)
+        self.assertEqual(body["stage"], "outcome_unknown")
+        self.assertTrue(body["outcome_unknown"])
+
+    @patch.object(patient_bridge, "_post")
+    @patch.object(patient_bridge, "_read_secret", return_value=("client-id", "client-secret"))
+    @patch.object(patient_bridge, "_read_assertion_secret", return_value=SECRET)
+    def test_fhir_5xx_is_outcome_unknown(self, _assertion_secret, _read_secret, post):
+        post.side_effect = [
+            (200, {"access_token": "synthetic-access-token"}),
+            (500, {"resourceType": "OperationOutcome", "issue": []}),
+        ]
+        result = patient_bridge.lambda_handler(_event(), None)
+        body = json.loads(result["body"])
+        self.assertEqual(result["statusCode"], 502)
+        self.assertEqual(body["stage"], "outcome_unknown")
+        self.assertTrue(body["outcome_unknown"])
+
+    @patch.dict(os.environ, {"ORGANIZATION_SECRET_MAP": json.dumps({"local-org-1": "secret-arn-org-1"})})
+    @patch.object(patient_bridge.secrets, "get_secret_value", return_value={
+        "SecretString": json.dumps({"client_id": "synthetic-client", "client_secret": "synthetic-secret"})
+    })
+    def test_credentials_are_selected_by_local_organization(self, get_secret):
+        credentials = patient_bridge._read_secret("local-org-1")
+        self.assertEqual(credentials, ("synthetic-client", "synthetic-secret"))
+        get_secret.assert_called_once_with(SecretId="secret-arn-org-1")
+
+
 if __name__ == "__main__":
     unittest.main()
