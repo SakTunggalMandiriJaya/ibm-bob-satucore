@@ -225,13 +225,14 @@ class PatientBridgeTests(unittest.TestCase):
         self.assertTrue(body["outcome_unknown"])
 
     @patch.dict(os.environ, {"ORGANIZATION_SECRET_MAP": json.dumps({"local-org-1": "secret-arn-org-1"})})
-    @patch.object(patient_bridge.secrets, "get_secret_value", return_value={
-        "SecretString": json.dumps({"client_id": "synthetic-client", "client_secret": "synthetic-secret"})
-    })
-    def test_credentials_are_selected_by_local_organization(self, get_secret):
+    @patch.object(patient_bridge, "secrets")
+    def test_credentials_are_selected_by_local_organization(self, secrets_client):
+        secrets_client.get_secret_value.return_value = {
+            "SecretString": json.dumps({"client_id": "synthetic-client", "client_secret": "synthetic-secret"})
+        }
         credentials = patient_bridge._read_secret("local-org-1")
         self.assertEqual(credentials, ("synthetic-client", "synthetic-secret"))
-        get_secret.assert_called_once_with(SecretId="secret-arn-org-1")
+        secrets_client.get_secret_value.assert_called_once_with(SecretId="secret-arn-org-1")
 
 
 if __name__ == "__main__":
