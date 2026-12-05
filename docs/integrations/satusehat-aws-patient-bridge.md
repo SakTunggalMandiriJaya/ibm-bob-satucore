@@ -65,6 +65,29 @@ Set the following server-side Edge Function secrets only after the AWS route and
 
 Never set these in Vite/browser environment variables.
 
+## AWS facility preflight (read-only; separate from Patient submission)
+
+The branch adds:
+- `aws/lambda/satusehat-patient-bridge/facility_preflight.py` as a separate Lambda handler (`facility_preflight.lambda_handler`).
+- `supabase/functions/satusehat-aws-facility-preflight` as the authenticated Supabase transaction/configuration authority.
+- A dedicated API Gateway `POST /facility-preflight` route, protected by the tenant-aware Lambda REQUEST authorizer.
+
+The Edge Function requires an explicit `tenant_id` and local `organization_id`. It checks the active tenant, an active `tenant_admin`, `clinic_admin` or `data_manager` membership, the active facility, exactly one Sandbox connection, and the connection's credential references. It signs a 60-second assertion binding the user, tenant, local Organization, SATUSEHAT Organization ID and SHA-256 credential fingerprint.
+
+The AWS handler independently checks the authorizer context and assertion, resolves credentials only by the local Organization UUID, compares the credential fingerprint, then:
+1. Requests Sandbox OAuth using the official `client_credentials` form.
+2. Reads `GET /fhir-r4/v1/metadata` and requires a FHIR R4 `CapabilityStatement` with version `4.0.1`.
+3. Reads `GET /fhir-r4/v1/Organization/{id}` and requires the returned resource ID to equal the signed SATUSEHAT Organization ID.
+
+The Edge Function verifies the complete response binding before marking only that facility's `satusehat_connections` row as `tested` and recording an audit event. A failed or mismatched preflight sets that connection to `error`. The operation never accepts a Patient resource and never performs a Patient POST. A preflight success does not by itself authorize a Patient submission; the existing approval, facility allowlist, and idempotency gates remain mandatory.
+
+Required Supabase Edge Function secrets:
+- `SATUSEHAT_AWS_FACILITY_PREFLIGHT_URL` — exact API Gateway `/facility-preflight` URL.
+- `SATUSEHAT_BRIDGE_ASSERTION_SECRET` — same high-entropy secret as the AWS Secrets Manager assertion secret.
+- Existing facility-specific connection credential references.
+
+Create a dedicated Lambda function using handler `facility_preflight.lambda_handler`, package this module with `patient_bridge.py`, configure the assertion-secret ARN and organization-to-secret map, and give its role only the exact facility Sandbox secret ARNs and assertion secret ARN. Set timeout to at least 30 seconds. Do not attach Patient submission permissions to this route.
+
 ## API Gateway
 
 - Add a separate `POST /patient-submit` route; do not alter the existing `POST /connectivity-test` route.
