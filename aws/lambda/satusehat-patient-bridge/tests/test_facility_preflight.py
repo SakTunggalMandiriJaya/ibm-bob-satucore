@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import time
+import urllib.request
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -61,7 +62,7 @@ def _event(assertion=None, context=None):
             "x-satucore-organization-id": SATU_ORG,
             "x-satucore-bridge-assertion": assertion or _assertion(),
         },
-        "requestContext": {"authorizer": {"lambda": context or {
+        "requestContext": {"authorizer": {"lambda": context if context is not None else {
             "tenant_id": TENANT, "user_id": USER, "role": "clinic_admin"
         }}},
         "body": json.dumps({"operation": "facility_preflight"}),
@@ -94,7 +95,7 @@ class FacilityPreflightTests(unittest.TestCase):
         result = facility_preflight.lambda_handler(_event(context={}), None)
         self.assertEqual(result["statusCode"], 403)
 
-    @patch.object(facility_preflight.urllib.request, "urlopen")
+    @patch("urllib.request.urlopen")
     @patch.object(facility_preflight.patient_bridge, "_post")
     @patch.object(facility_preflight.patient_bridge, "_read_secret", return_value=("client-id", "client-secret"))
     @patch.object(facility_preflight.patient_bridge, "_read_assertion_secret", return_value=SECRET)
