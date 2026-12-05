@@ -10,7 +10,7 @@ const CORS = {
 const reply = (body: unknown, status=200) => Response.json(body,{status,headers:CORS});
 const safeJson = async (r: Response) => {
   const raw = await r.text();
-  try { return JSON.parse(raw); } catch { return { raw_body_excerpt: raw.slice(0,2000) }; }
+  try { return JSON.parse(raw); } catch { return {}; }
 };
 
 function stableJson(value: unknown): string {
@@ -25,6 +25,31 @@ function stableJson(value: unknown): string {
 async function sha256(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function base64UrlEncode(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+}
+
+async function signBridgeAssertion(claims: Record<string, string | number>): Promise<string> {
+  const secret = Deno.env.get("SATUSEHAT_BRIDGE_ASSERTION_SECRET") ?? "";
+  if (new TextEncoder().encode(secret).length < 32) {
+    throw new Error("SATUSEHAT bridge assertion secret is missing or too short");
+  }
+  const header = base64UrlEncode(new TextEncoder().encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
+  const payload = base64UrlEncode(new TextEncoder().encode(JSON.stringify(claims)));
+  const signingInput = header + "." + payload;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signingInput)));
+  return signingInput + "." + base64UrlEncode(signature);
 }
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null,{status:204,headers:CORS});
@@ -49,6 +74,9 @@ Deno.serve(async (req) => {
   const {data:member,error:memberErr}=await admin.from("tenant_members").select("role,status").eq("tenant_id",tenantId).eq("user_id",user.id).maybeSingle();
   if (memberErr) return reply({success:false,stage:"authorization",error:"Could not verify tenant membership"},500);
   if (!member || member.status!=="active" || !["tenant_admin","clinic_admin","data_manager","submitter"].includes(member.role)) return reply({success:false,stage:"authorization",error:"Active authorized tenant membership required"},403);
+  const {data:tenant,error:tenantErr}=await admin.from("tenants").select("id,status").eq("id",tenantId).maybeSingle();
+  if (tenantErr) return reply({success:false,stage:"authorization",error:"Could not verify tenant status"},500);
+  if (!tenant || tenant.status!=="active") return reply({success:false,stage:"authorization",error:"Tenant is not active"},403);
   const {data:resource,error:resourceErr}=await admin.from("fhir_resources").select("id,tenant_id,patient_id,resource_type,resource_id,fhir_version,profile_urls,payload,payload_hash,status").eq("id",resourceId).eq("tenant_id",tenantId).maybeSingle();
   if (resourceErr || !resource) return reply({success:false,stage:"resource",error:"FHIR resource not found in this tenant"},404);
   if (resource.resource_type!=="Patient" || resource.payload?.resourceType!=="Patient" || resource.fhir_version!=="4.0.1" || resource.status!=="approved") return reply({success:false,stage:"resource",error:"Only FHIR R4 Patient resources can be submitted by this endpoint"},409);
@@ -77,6 +105,8 @@ Deno.serve(async (req) => {
   let tokenParsed:URL,apiParsed:URL; try { tokenParsed=new URL(tokenUrl); apiParsed=new URL(apiBase); } catch { return reply({success:false,stage:"configuration",error:"Invalid Sandbox URL"},409); }
   if (!tokenUrl || !apiBase || tokenParsed.protocol!=="https:" || apiParsed.protocol!=="https:" || tokenParsed.hostname!=="api-satusehat-stg.dto.kemkes.go.id" || apiParsed.hostname!=="api-satusehat-stg.dto.kemkes.go.id" || tokenParsed.pathname!=="/oauth2/v1/accesstoken" || (apiParsed.pathname!=="" && apiParsed.pathname!=="/fhir-r4/v1") || tokenParsed.searchParams.get("grant_type")!=="client_credentials") return reply({success:false,stage:"configuration",error:"Only the documented SATUSEHAT Sandbox OAuth2 and FHIR API paths are permitted"},409);
   const awsBridgeUrl=Deno.env.get("SATUSEHAT_AWS_PATIENT_BRIDGE_URL") ?? "";
+  const bridgeAssertionSecret=Deno.env.get("SATUSEHAT_BRIDGE_ASSERTION_SECRET") ?? "";
+  if (new TextEncoder().encode(bridgeAssertionSecret).length < 32) return reply({success:false,stage:"configuration",error:"AWS bridge assertion secret is not configured or is too short"},500);
   let bridgeParsed:URL; try { bridgeParsed=new URL(awsBridgeUrl ?? ""); } catch { return reply({success:false,stage:"configuration",error:"AWS Patient bridge URL is not configured"},409); }
   if (bridgeParsed.protocol!=="https:" || bridgeParsed.hostname!=="vpwt4mhknc.execute-api.ap-southeast-3.amazonaws.com" || bridgeParsed.pathname!=="/patient-submit" || bridgeParsed.search || bridgeParsed.hash) return reply({success:false,stage:"configuration",error:"Only the approved SATUCORE Sandbox Patient bridge route is permitted"},409);
   const {data:prior,error:priorErr}=await admin.from("integration_transactions").select("id,transaction_status,response_status,response_body,error_code,error_message_sanitized,fhir_resource_id,transaction_type").eq("tenant_id",tenantId).eq("idempotency_key",idempotencyKey).maybeSingle();
@@ -118,15 +148,32 @@ Deno.serve(async (req) => {
     }
   };
   try {
+    const nowSeconds=Math.floor(Date.now()/1000);
+    const bridgeAssertion=await signBridgeAssertion({
+      iss:"satucore-patient-submit",
+      aud:"satucore-patient-bridge",
+      sub:user.id,
+      tenant_id:tenantId,
+      role:member.role,
+      organization_id:org.id,
+      satusehat_organization_id:org.satusehat_organization_id,
+      fhir_resource_id:resourceId,
+      approval_id:approvalId,
+      payload_hash:actualHash,
+      idempotency_key:idempotencyKey,
+      iat:nowSeconds,
+      exp:nowSeconds+60
+    });
     patientRequestStarted=true;
-    const bridgeResponse=await fetch(awsBridgeUrl,{method:"POST",headers:{Authorization:authHeader,"Content-Type":"application/json","x-satucore-tenant-id":tenantId,"x-satucore-organization-id":org.satusehat_organization_id},body:JSON.stringify({patient:resource.payload}),redirect:"error",signal:AbortSignal.timeout(45000)});
+    const bridgeResponse=await fetch(awsBridgeUrl,{method:"POST",headers:{Authorization:authHeader,"Content-Type":"application/json","x-satucore-tenant-id":tenantId,"x-satucore-organization-id":org.satusehat_organization_id,"x-satucore-bridge-assertion":bridgeAssertion},body:JSON.stringify({patient:resource.payload}),redirect:"error",signal:AbortSignal.timeout(45000)});
     const bridgeBody=await safeJson(bridgeResponse);
-    if (bridgeBody?.stage==="oauth") {
-      await finish("failed",{response_status:Number(bridgeBody.upstream_status??bridgeResponse.status),error_code:"oauth_failed",error_message_sanitized:"SATUSEHAT Sandbox OAuth2 request failed in AWS bridge"});
-      await admin.from("audit_logs").insert({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create",entity_type:"integration_transaction",entity_id:tx.id,outcome:"failure",metadata:{environment:"sandbox",stage:"oauth",fhir_resource_id:resourceId,approval_id:approvalId}});
-      return reply({success:false,stage:"oauth",http_status:Number(bridgeBody.upstream_status??bridgeResponse.status),transaction_id:tx.id,error:"Sandbox OAuth2 failed; no Patient request was sent"},502);
+    if (bridgeBody?.stage==="oauth" || bridgeBody?.stage==="configuration") {
+      await finish("failed",{response_status:Number(bridgeBody.upstream_status??bridgeResponse.status),error_code:bridgeBody?.stage==="oauth"?"oauth_failed":"bridge_configuration_failed",error_message_sanitized:"AWS bridge rejected the request before sending a Patient resource"});
+      await admin.from("audit_logs").insert({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create",entity_type:"integration_transaction",entity_id:tx.id,outcome:"failure",metadata:{environment:"sandbox",stage:bridgeBody?.stage,fhir_resource_id:resourceId,approval_id:approvalId}});
+      return reply({success:false,stage:bridgeBody?.stage,http_status:Number(bridgeBody.upstream_status??bridgeResponse.status),transaction_id:tx.id,error:"AWS bridge did not send a Patient request to SATUSEHAT"},502);
     }
-    if (bridgeBody?.stage==="bridge") throw new Error("aws_bridge_outcome_unknown");
+    if (bridgeBody?.stage==="outcome_unknown" || (bridgeResponse.status>=500 && !bridgeBody?.stage)) throw new Error("aws_bridge_outcome_unknown");
+    if (!["submitted","satusehat_response"].includes(String(bridgeBody?.stage))) throw new Error("aws_bridge_unrecognized_response");
     const responseStatus=Number(bridgeBody?.http_status??bridgeResponse.status);
     const responseBody=bridgeBody?.response??{};
     const response={ok:bridgeResponse.ok && bridgeBody?.success===true,status:responseStatus};
@@ -177,9 +224,9 @@ Deno.serve(async (req) => {
       },500);
     }
     if (!patientRequestStarted) {
-      await finish("failed",{error_code:"oauth_network_error",error_message_sanitized:"Sandbox OAuth2 network request failed; no Patient create request was sent"});
-      await admin.from("audit_logs").insert({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create",entity_type:"integration_transaction",entity_id:tx.id,outcome:"failure",metadata:{environment:"sandbox",stage:"oauth",fhir_resource_id:resourceId,approval_id:approvalId}});
-      return reply({success:false,stage:"oauth",transaction_id:tx.id,error:"Sandbox OAuth2 network request failed; no Patient request was sent"},502);
+      await finish("failed",{error_code:"bridge_assertion_failed",error_message_sanitized:"Could not create the signed approval assertion; no Patient request was sent"});
+      await admin.from("audit_logs").insert({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create",entity_type:"integration_transaction",entity_id:tx.id,outcome:"failure",metadata:{environment:"sandbox",stage:"bridge_assertion",fhir_resource_id:resourceId,approval_id:approvalId}});
+      return reply({success:false,stage:"bridge_assertion",transaction_id:tx.id,error:"Could not authorize the exact approved payload; no Patient request was sent"},502);
     }
     await finish("retry_pending",{error_code:"network_outcome_unknown",error_message_sanitized:"Network outcome unknown; do not automatically retry until SATUSEHAT is checked for the Patient"});
     await admin.from("audit_logs").insert({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create",entity_type:"integration_transaction",entity_id:tx.id,outcome:"pending",metadata:{environment:"sandbox",fhir_resource_id:resourceId,approval_id:approvalId}});
