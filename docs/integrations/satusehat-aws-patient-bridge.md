@@ -34,7 +34,7 @@ The assertion is a server-to-server authorization proof, not a substitute for th
 - Runtime: Python 3.12+; handler: `patient_bridge.lambda_handler`.
 - Timeout: at least 30 seconds (the currently inspected deployed function had a 10-second timeout; this must be corrected before API integration).
 - Environment:
-  - `TENANT_SECRET_MAP`: JSON mapping exact tenant UUIDs to the corresponding TenantA/TenantB Secrets Manager secret ARN or name.
+  - `ORGANIZATION_SECRET_MAP`: JSON mapping each local SATUCORE Organization UUID to the corresponding facility's Secrets Manager secret ARN or name. This selects credentials by the Patient's verified facility, not merely by tenant.
   - `BRIDGE_ASSERTION_SECRET_ARN`: exact Secrets Manager ARN/name containing the shared assertion secret as a plain SecretString.
   - Optional `SATUSEHAT_CLIENT_ID_KEY` and `SATUSEHAT_CLIENT_SECRET_KEY` if the tenant secret JSON uses non-default property names.
 - The tenant credential JSON contains `client_id` and `client_secret` (or the configured property names).
