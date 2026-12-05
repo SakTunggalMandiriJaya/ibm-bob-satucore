@@ -1,46 +1,93 @@
 # SATUSEHAT AWS Patient bridge (Sandbox only)
 
-## Request path
-Supabase Edge Function `satusehat-patient-submit` remains the policy and transaction authority:
-1. Validate the caller JWT, active tenant role, canonical FHIR R4 Patient, stored payload hash, exact-resource approval, approver status, Sandbox connection and backend facility-scope allowlist.
-2. Claim the unique `(tenant_id, idempotency_key)` transaction in Supabase before the external request.
-3. Call API Gateway `POST /patient-submit` with the original caller Bearer token, `x-satucore-tenant-id`, `x-satucore-organization-id`, and the approved Patient payload.
-4. API Gateway Lambda authorizer validates the token at Supabase Auth and queries `tenant_members` using the caller token and public key. RLS limits membership visibility; authorizer checks exact tenant, active status and submitter roles.
-5. Bridge Lambda derives tenant/user/role only from API Gateway authorizer context, selects the tenant-specific Secrets Manager secret, obtains a Sandbox token and posts FHIR R4 Patient.
-6. Edge Function persists the actual upstream status, minimized response/IHS number, resource status and audit. An unknown network outcome must be reconciled; never automatically retry.
+## Current implementation boundary
 
-## Lambda authorizer configuration
+The Supabase Edge Function `satusehat-patient-submit` remains the transaction authority. The AWS bridge is an outbound transport component and must not accept a caller-supplied Patient resource on membership authorization alone.
+
+The approved request path is:
+
+1. Edge Function validates the caller JWT and active tenant membership.
+2. It verifies the tenant is active, the FHIR R4 Patient resource is stored and approved, the stored payload hash matches the actual payload, the exact approval is active and bound to that hash, and the approver remains an active authorized tenant member.
+3. It verifies the Sandbox connection, active local Organization, SATUSEHAT Organization ID and backend facility-scope allowlist.
+4. It atomically claims the unique `(tenant_id, idempotency_key)` transaction in Supabase before any external request.
+5. It creates a short-lived HS256 assertion (60-second lifetime) binding the user, role, tenant, local Organization, SATUSEHAT Organization ID, FHIR resource ID, approval ID, exact payload hash and idempotency key.
+6. API Gateway `POST /patient-submit` invokes the Lambda Authorizer and then the Patient Bridge.
+7. The Authorizer verifies the Supabase bearer token, active membership, allowed role and active tenant. It returns trusted user/tenant/role context.
+8. The Bridge independently verifies the signed assertion, matches it to the API Gateway authorizer context and facility header, and recomputes the Patient payload hash. It rejects missing, expired, altered, or mismatched assertions before reading SATUSEHAT credentials or making an outbound request.
+9. Only then does the Bridge retrieve the tenant-specific Sandbox secret, obtain an OAuth2 token and POST the approved FHIR R4 Patient.
+10. The Edge Function persists the actual upstream status, minimized response/IHS number, resource status and audit. An unknown network outcome must be reconciled; never automatically retry.
+
+The assertion is a server-to-server authorization proof, not a substitute for the Edge Function's database checks. It is never sent to the browser and must never be logged.
+
+## Lambda Authorizer configuration
+
 - HTTP API REQUEST Lambda authorizer.
 - Payload format: `2.0`; simple responses enabled.
-- Identity source: `$request.header.Authorization`.
-- Result TTL: `0` (avoid cross-tenant cache reuse).
-- Environment: `SUPABASE_URL`, `SUPABASE_ANON_KEY` (the Supabase publishable key is suitable for the `apikey` header; the caller JWT is separately verified by Supabase Auth).
-- The authorizer must fail closed for missing headers, invalid token, no active membership, tenant mismatch, role mismatch, PostgREST/Auth errors.
+- Identity sources: `$request.header.Authorization` and `$request.header.x-satucore-tenant-id`.
+- Result TTL: `0` (no cross-tenant or stale membership cache).
+- Environment: `SUPABASE_URL`, `SUPABASE_ANON_KEY`.
+- Fail closed for missing headers, invalid token, missing/inactive membership, inactive tenant, role mismatch, Auth/PostgREST errors.
+- The Authorizer context is passed to the bridge as `requestContext.authorizer.lambda`.
 
-## Patient bridge Lambda configuration
-- Runtime Python 3.12+; handler `patient_bridge.lambda_handler`.
-- Environment: `TENANT_SECRET_MAP` JSON mapping exact tenant UUIDs to Secrets Manager secret ARNs/names; the current Sandbox secret JSON uses `client_id` and `client_secret`; optional JSON key overrides `SATUSEHAT_CLIENT_ID_KEY` and `SATUSEHAT_CLIENT_SECRET_KEY`.
-- Execution role: `SATUCORE-SATUSEHAT-PatientBridgeRole`, with `secretsmanager:GetSecretValue`/`DescribeSecret` limited to the TenantA and TenantB Sandbox secret ARNs plus CloudWatch Logs. `SATUCORE-SATUSEHAT-AuthorizerRole` has CloudWatch Logs only. Both dedicated roles have been created and verified in AWS account `776217095312`.
-- Do not add Supabase service-role key or AWS access keys to this function or browser.
+## Patient Bridge Lambda configuration
+
+- Runtime: Python 3.12+; handler: `patient_bridge.lambda_handler`.
+- Timeout: at least 30 seconds (the currently inspected deployed function had a 10-second timeout; this must be corrected before API integration).
+- Environment:
+  - `TENANT_SECRET_MAP`: JSON mapping exact tenant UUIDs to the corresponding TenantA/TenantB Secrets Manager secret ARN or name.
+  - `BRIDGE_ASSERTION_SECRET_ARN`: exact Secrets Manager ARN/name containing the shared assertion secret as a plain SecretString.
+  - Optional `SATUSEHAT_CLIENT_ID_KEY` and `SATUSEHAT_CLIENT_SECRET_KEY` if the tenant secret JSON uses non-default property names.
+- The tenant credential JSON contains `client_id` and `client_secret` (or the configured property names).
+- Execution role: `SATUCORE-SATUSEHAT-PatientBridgeRole`. It needs `secretsmanager:GetSecretValue` only for the two configured tenant Sandbox secrets and the dedicated bridge-assertion secret, plus the existing scoped CloudWatch Logs permissions. Do not grant broad Secrets Manager access.
+- The Authorizer role must not receive SATUSEHAT credentials or the assertion secret.
+- Do not add a Supabase service-role key or AWS access keys to the browser or Patient Bridge.
 - Fixed SATUSEHAT Sandbox OAuth and FHIR endpoints; no caller-controlled URL.
+- Never log the bearer token, assertion, secret, Patient payload, NIK or upstream raw response body.
+
+## Shared assertion secret
+
+Generate a random secret of at least 32 bytes using an approved secret manager/password generator. Store the same value in:
+- AWS Secrets Manager as the dedicated bridge assertion SecretString.
+- Supabase Edge Function secret `SATUSEHAT_BRIDGE_ASSERTION_SECRET`.
+
+Configure `BRIDGE_ASSERTION_SECRET_ARN` on the Patient Bridge Lambda. Grant its execution role `secretsmanager:GetSecretValue` on that exact secret ARN only.
+
+Do not put this value in GitHub, source files, frontend variables, screenshots, test fixtures, or logs. Rotate both copies together. A missing or invalid secret must fail closed.
 
 ## Supabase Edge Function configuration
-Set the server-side Edge Function secret only after the AWS route is deployed:
 
-```powershell
-supabase secrets set SATUSEHAT_AWS_PATIENT_BRIDGE_URL=https://vpwt4mhknc.execute-api.ap-southeast-3.amazonaws.com/patient-submit --project-ref vffribtxjxzkydfwrqre
-```
+Set the following server-side Edge Function secrets only after the AWS route and assertion secret are configured:
 
-Do not set this in Vite/browser environment variables.
+- `SATUSEHAT_AWS_PATIENT_BRIDGE_URL` — exact API Gateway `/patient-submit` URL.
+- `SATUSEHAT_BRIDGE_ASSERTION_SECRET` — same secret stored in AWS Secrets Manager.
+- `SATUSEHAT_VERIFIED_FACILITY_SCOPES` — backend-controlled JSON allowlist of tenant UUIDs to verified SATUSEHAT Organization IDs.
+- Tenant-specific credential references already recorded in `satusehat_connections` must resolve to the intended Edge Function secrets for the preflight and AWS tenant-secret mapping.
+
+Never set these in Vite/browser environment variables.
 
 ## API Gateway
-- Add a separate `POST /patient-submit` route, Lambda integration payload 2.0, 30-second timeout.
-- Attach the Lambda authorizer; keep existing `POST /connectivity-test` unchanged.
-- Grant API Gateway invoke permission only to the authorizer and bridge functions for this API/stage.
-- Deploy the stage only after review and successful tests.
 
-## Safety / rollback
-- Never use real patient data or NIK in tests.
-- No automatic retries for ambiguous network outcomes.
-- Rollback: disable/remove only the new `POST /patient-submit` route and restore the previous Edge Function source; preserve the existing connectivity route and probe.
+- Add a separate `POST /patient-submit` route; do not alter the existing `POST /connectivity-test` route.
+- Attach the REQUEST Lambda Authorizer with payload format 2.0 and simple responses enabled.
+- Configure the Lambda proxy integration with payload format 2.0 and a 30-second integration timeout.
+- Grant API Gateway invoke permission only to the Authorizer and Bridge functions for this API and authorizer/route.
+- Ensure the API stage deployment includes the new route and authorizer.
+- Do not log request bodies, Authorization headers, assertion headers or patient data in access logs.
+
+## Current deployment blockers (must be resolved before enabling writes)
+
+- The deployed Patient Bridge source was a placeholder at the time of inspection; the reviewed branch source is not proof of deployment.
+- The deployed Patient Bridge had a 10-second timeout and no environment variables.
+- The deployed Authorizer did not yet include the active-tenant check in this branch revision.
+- API Gateway currently exposes only `POST /connectivity-test` with `AWS_IAM`; no Patient route or Lambda Authorizer is configured.
+- The Patient Bridge role needs the exact assertion-secret permission.
+- The shared assertion secret has not been provisioned/configured.
+- Facility-scope allowlist and real Sandbox credentials/Organization authorization must be confirmed before a real Sandbox write.
+
+## Safety, tests and rollback
+
+- Synthetic Patient data only.
+- Test missing/invalid/expired assertion, tenant mismatch, role mismatch, facility mismatch, altered payload hash, inactive tenant, missing credentials, OAuth failure, FHIR rejection, successful 201 response, and ambiguous network failure.
+- No automatic retries after an ambiguous Patient POST. Reconcile against SATUSEHAT before retrying.
 - A successful OAuth/metadata probe is not proof of Patient create integration.
+- Rollback: disable/remove only the new `POST /patient-submit` route and restore the previous Edge Function source; preserve the existing connectivity route and probe.
