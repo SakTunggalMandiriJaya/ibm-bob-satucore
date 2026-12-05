@@ -2,3 +2,6 @@ project_id = "vffribtxjxzkydfwrqre"
 
 [functions.satusehat-connectivity-test]
 verify_jwt = true
+
+[functions.satusehat-patient-submit]
+verify_jwt = true
