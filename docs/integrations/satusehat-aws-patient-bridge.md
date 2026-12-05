@@ -78,7 +78,7 @@ Never set these in Vite/browser environment variables.
 
 - The deployed Patient Bridge source was a placeholder at the time of inspection; the reviewed branch source is not proof of deployment.
 - The deployed Patient Bridge had a 10-second timeout and no environment variables.
-- The deployed Authorizer did not yet include the active-tenant check in this branch revision.
+- The Authorizer source currently deployed in AWS (the version reviewed from the console) does not check tenant status. The PR branch `authorizer.py` adds the active-tenant check, but that code is not deployed yet.
 - API Gateway currently exposes only `POST /connectivity-test` with `AWS_IAM`; no Patient route or Lambda Authorizer is configured.
 - The Patient Bridge role needs the exact assertion-secret permission.
 - The shared assertion secret has not been provisioned/configured.
