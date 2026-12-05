@@ -20,7 +20,7 @@ Supabase Edge Function `satusehat-patient-submit` remains the policy and transac
 ## Patient bridge Lambda configuration
 - Runtime Python 3.12+; handler `patient_bridge.lambda_handler`.
 - Environment: `TENANT_SECRET_MAP` JSON mapping exact tenant UUIDs to Secrets Manager secret ARNs/names; the current Sandbox secret JSON uses `client_id` and `client_secret`; optional JSON key overrides `SATUSEHAT_CLIENT_ID_KEY` and `SATUSEHAT_CLIENT_SECRET_KEY`.
-- Execution role: `secretsmanager:GetSecretValue` only for the two approved `SATUCORE/SATUSEHAT/Sandbox/*` secret ARNs, plus CloudWatch Logs. The only currently available SATUCORE Lambda role also grants this access to the authorizer; split the role before Production.
+- Execution role: `SATUCORE-SATUSEHAT-PatientBridgeRole`, with `secretsmanager:GetSecretValue`/`DescribeSecret` limited to the TenantA and TenantB Sandbox secret ARNs plus CloudWatch Logs. `SATUCORE-SATUSEHAT-AuthorizerRole` has CloudWatch Logs only. Both dedicated roles have been created and verified in AWS account `776217095312`.
 - Do not add Supabase service-role key or AWS access keys to this function or browser.
 - Fixed SATUSEHAT Sandbox OAuth and FHIR endpoints; no caller-controlled URL.
 
