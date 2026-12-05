@@ -50,6 +50,7 @@ def _signed_assertion(patient=None, **overrides):
         "fhir_resource_id": "resource-1",
         "approval_id": "approval-1",
         "payload_hash": hashlib.sha256(canonical).hexdigest(),
+        "credential_fingerprint": hashlib.sha256(b"client-id:client-secret").hexdigest(),
         "idempotency_key": "idempotency-key-123456",
         "iat": now,
         "exp": now + 60,
@@ -223,6 +224,16 @@ class PatientBridgeTests(unittest.TestCase):
         self.assertEqual(result["statusCode"], 502)
         self.assertEqual(body["stage"], "outcome_unknown")
         self.assertTrue(body["outcome_unknown"])
+
+    @patch.object(patient_bridge, "_post")
+    @patch.object(patient_bridge, "_read_secret", return_value=("different-client", "different-secret"))
+    @patch.object(patient_bridge, "_read_assertion_secret", return_value=SECRET)
+    def test_rejects_credentials_that_do_not_match_verified_connection(self, _assertion_secret, _read_secret, post):
+        result = patient_bridge.lambda_handler(_event(), None)
+        body = json.loads(result["body"])
+        self.assertEqual(result["statusCode"], 403)
+        self.assertIn("do not match", body["error"])
+        post.assert_not_called()
 
     @patch.dict(os.environ, {"ORGANIZATION_SECRET_MAP": json.dumps({"local-org-1": "secret-arn-org-1"})})
     @patch.object(patient_bridge, "secrets")
