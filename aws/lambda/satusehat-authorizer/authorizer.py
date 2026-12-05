@@ -47,6 +47,26 @@ def lambda_handler(event, context):
 
         membership = rows[0]
         allowed_roles = {"tenant_admin", "clinic_admin", "data_manager", "submitter"}
+
+        # A valid membership must not keep a suspended or closed tenant active.
+        tenant_query = urllib.parse.urlencode({
+            "select": "id,status",
+            "id": f"eq.{tenant_id}",
+            "status": "eq.active",
+            "limit": "1",
+        })
+        status, tenants = _request_json(
+            f"{supabase_url}/rest/v1/tenants?{tenant_query}",
+            common
+        )
+        if (
+            status != 200
+            or not isinstance(tenants, list)
+            or len(tenants) != 1
+            or tenants[0].get("id") != tenant_id
+            or tenants[0].get("status") != "active"
+        ):
+            return {"isAuthorized": False}
         if membership.get("tenant_id") != tenant_id or membership.get("user_id") != user["id"]:
             return {"isAuthorized": False}
         if membership.get("status") != "active" or membership.get("role") not in allowed_roles:
