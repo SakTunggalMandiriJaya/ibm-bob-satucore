@@ -206,6 +206,9 @@ class PatientBridgeTests(unittest.TestCase):
         self.assertEqual(result["statusCode"], 502)
         self.assertEqual(body["stage"], "outcome_unknown")
         self.assertTrue(body["outcome_unknown"])
+        patient_request_headers = post.call_args_list[1].args[2]
+        self.assertEqual(patient_request_headers["content-type"], "application/json")
+        self.assertEqual(patient_request_headers["accept"], "application/json")
 
     @patch.object(patient_bridge, "_post")
     @patch.object(patient_bridge, "_read_secret", return_value=("client-id", "client-secret"))
