@@ -1,7 +1,11 @@
+import base64
+import hashlib
+import hmac
 import json
 import os
-import unittest
 import sys
+import time
+import unittest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -18,37 +22,117 @@ import authorizer
 import patient_bridge
 
 
+SECRET = "unit-test-bridge-assertion-secret-32-bytes-minimum"
+TENANT = "tenant-1"
+USER = "user-1"
+ORG = "satusehat-org-1"
+PATIENT = {"resourceType": "Patient", "name": [{"text": "Synthetic Patient"}]}
+
+
+def _b64url(value):
+    if isinstance(value, str):
+        value = value.encode("utf-8")
+    return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
+
+
+def _signed_assertion(patient=None, **overrides):
+    now = int(time.time())
+    body = patient if patient is not None else PATIENT
+    canonical = patient_bridge._canonical_json(body).encode("utf-8")
+    claims = {
+        "iss": "satucore-patient-submit",
+        "aud": "satucore-patient-bridge",
+        "sub": USER,
+        "tenant_id": TENANT,
+        "role": "submitter",
+        "organization_id": "local-org-1",
+        "satusehat_organization_id": ORG,
+        "fhir_resource_id": "resource-1",
+        "approval_id": "approval-1",
+        "payload_hash": hashlib.sha256(canonical).hexdigest(),
+        "idempotency_key": "idempotency-key-123456",
+        "iat": now,
+        "exp": now + 60,
+    }
+    claims.update(overrides)
+    header = _b64url(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")))
+    payload = _b64url(json.dumps(claims, separators=(",", ":")))
+    signing_input = header + "." + payload
+    signature = hmac.new(SECRET.encode("utf-8"), signing_input.encode("ascii"), hashlib.sha256).digest()
+    return signing_input + "." + _b64url(signature)
+
+
+def _event(patient=None, assertion=None, context=None, body=None):
+    if body is None:
+        body = json.dumps({"patient": patient if patient is not None else PATIENT})
+    return {
+        "headers": {
+            "x-satucore-organization-id": ORG,
+            "x-satucore-bridge-assertion": assertion or _signed_assertion(patient),
+        },
+        "requestContext": {
+            "authorizer": {
+                "lambda": context or {
+                    "tenant_id": TENANT,
+                    "user_id": USER,
+                    "role": "submitter",
+                }
+            }
+        },
+        "body": body,
+        "isBase64Encoded": False,
+    }
+
+
 class AuthorizerTests(unittest.TestCase):
     def setUp(self):
         os.environ["SUPABASE_URL"] = "https://example.supabase.co"
         os.environ["SUPABASE_ANON_KEY"] = "public-test-key"
 
     @patch.object(authorizer, "_request_json")
-    def test_authorizes_active_member_in_requested_tenant(self, request):
+    def test_authorizes_active_member_in_active_tenant(self, request):
         request.side_effect = [
-            (200, {"id": "user-1"}),
-            (200, [{"tenant_id": "tenant-1", "user_id": "user-1", "role": "submitter", "status": "active"}]),
+            (200, {"id": USER}),
+            (200, [{"tenant_id": TENANT, "user_id": USER, "role": "submitter", "status": "active"}]),
+            (200, [{"id": TENANT, "status": "active"}]),
         ]
-        result = authorizer.lambda_handler({"headers": {"authorization": "Bearer token", "x-satucore-tenant-id": "tenant-1"}}, None)
+        result = authorizer.lambda_handler({
+            "headers": {
+                "authorization": "Bearer token",
+                "x-satucore-tenant-id": TENANT,
+            }
+        }, None)
         self.assertTrue(result["isAuthorized"])
-        self.assertEqual(result["context"]["tenant_id"], "tenant-1")
+        self.assertEqual(result["context"]["tenant_id"], TENANT)
 
     @patch.object(authorizer, "_request_json")
     def test_denies_unauthorized_role(self, request):
         request.side_effect = [
-            (200, {"id": "user-1"}),
-            (200, [{"tenant_id": "tenant-1", "user_id": "user-1", "role": "auditor", "status": "active"}]),
+            (200, {"id": USER}),
+            (200, [{"tenant_id": TENANT, "user_id": USER, "role": "auditor", "status": "active"}]),
+            (200, [{"id": TENANT, "status": "active"}]),
         ]
-        result = authorizer.lambda_handler({"headers": {"authorization": "Bearer token", "x-satucore-tenant-id": "tenant-1"}}, None)
+        result = authorizer.lambda_handler({
+            "headers": {
+                "authorization": "Bearer token",
+                "x-satucore-tenant-id": TENANT,
+            }
+        }, None)
         self.assertFalse(result["isAuthorized"])
 
     @patch.object(authorizer, "_request_json")
-    def test_denies_inactive_membership(self, request):
+    def test_denies_inactive_tenant(self, request):
         request.side_effect = [
-            (200, {"id": "user-1"}),
-            (200, [{"tenant_id": "tenant-1", "user_id": "user-1", "role": "submitter", "status": "inactive"}]),
+            (200, {"id": USER}),
+            (200, [{"tenant_id": TENANT, "user_id": USER, "role": "submitter", "status": "active"}]),
+            (200, [{"id": TENANT, "status": "suspended"}]),
         ]
-        result = authorizer.lambda_handler({"headers": {"authorization": "Bearer token", "x-satucore-tenant-id": "tenant-1"}}, None)
+        result = authorizer.lambda_handler({
+            "headers": {
+                "authorization": "Bearer token",
+                "x-satucore-tenant-id": TENANT,
+            }
+        }, None)
         self.assertFalse(result["isAuthorized"])
 
     def test_denies_missing_token_or_tenant(self):
@@ -60,21 +144,53 @@ class PatientBridgeTests(unittest.TestCase):
         result = patient_bridge.lambda_handler({"requestContext": {}, "body": "{}"}, None)
         self.assertEqual(result["statusCode"], 403)
 
-    def test_rejects_non_patient_resource(self):
-        event = {
-            "requestContext": {"authorizer": {"lambda": {"tenant_id": "tenant-1", "user_id": "user-1", "role": "submitter"}}},
-            "body": json.dumps({"patient": {"resourceType": "Observation"}}),
-        }
+    def test_rejects_missing_signed_assertion(self):
+        event = _event()
+        event["headers"].pop("x-satucore-bridge-assertion")
         result = patient_bridge.lambda_handler(event, None)
+        self.assertEqual(result["statusCode"], 403)
+
+    @patch.object(patient_bridge, "_read_assertion_secret", return_value=SECRET)
+    def test_rejects_non_patient_resource(self, _secret):
+        observation = {"resourceType": "Observation"}
+        result = patient_bridge.lambda_handler(_event(patient=observation), None)
         self.assertEqual(result["statusCode"], 400)
 
     def test_rejects_body_tenant_override(self):
-        event = {
-            "requestContext": {"authorizer": {"lambda": {"tenant_id": "tenant-1", "user_id": "user-1", "role": "submitter"}}},
-            "body": json.dumps({"tenant_id": "tenant-2", "patient": {"resourceType": "Patient"}}),
-        }
-        result = patient_bridge.lambda_handler(event, None)
+        result = patient_bridge.lambda_handler(
+            _event(body=json.dumps({"tenant_id": "tenant-2", "patient": PATIENT})),
+            None,
+        )
         self.assertEqual(result["statusCode"], 400)
+
+    @patch.object(patient_bridge, "_read_assertion_secret", return_value=SECRET)
+    def test_rejects_tampered_patient_payload(self, _secret):
+        altered = {"resourceType": "Patient", "name": [{"text": "Changed Patient"}]}
+        result = patient_bridge.lambda_handler(
+            _event(patient=altered, assertion=_signed_assertion(PATIENT)),
+            None,
+        )
+        self.assertEqual(result["statusCode"], 409)
+
+    @patch.object(patient_bridge, "_read_assertion_secret", return_value=SECRET)
+    def test_rejects_assertion_for_different_tenant_context(self, _secret):
+        result = patient_bridge.lambda_handler(
+            _event(context={"tenant_id": "tenant-2", "user_id": USER, "role": "submitter"}),
+            None,
+        )
+        self.assertEqual(result["statusCode"], 403)
+
+    def test_rejects_expired_assertion(self):
+        now = int(time.time())
+        token = _signed_assertion(iat=now - 180, exp=now - 60)
+        with self.assertRaises(ValueError):
+            patient_bridge._verify_assertion(token, SECRET)
+
+    def test_rejects_assertion_with_invalid_signature(self):
+        token = _signed_assertion()
+        token = token[:-1] + ("A" if token[-1] != "A" else "B")
+        with self.assertRaises(ValueError):
+            patient_bridge._verify_assertion(token, SECRET)
 
 
 if __name__ == "__main__":
