@@ -3,7 +3,9 @@ import hmac
 import json
 import os
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 
 import patient_bridge
 
@@ -71,14 +73,12 @@ def lambda_handler(event, context):
         )
         if not 200 <= token_status < 300 or not isinstance(token, dict) or not token.get("access_token"):
             return patient_bridge._response(502, {"success": False, "stage": "oauth", "oauth_http_status": token_status, "error": "Sandbox OAuth preflight failed; no Patient request was sent"})
-        import urllib.request
         request = urllib.request.Request(
             FHIR_BASE + "/metadata",
             headers={"authorization": "Bearer " + str(token["access_token"]), "accept": "application/fhir+json"},
             method="GET",
         )
         try:
-            import urllib.error
             with urllib.request.urlopen(request, timeout=12) as response:
                 metadata_status = response.status
                 metadata = json.loads(response.read(1_000_000).decode("utf-8"))
