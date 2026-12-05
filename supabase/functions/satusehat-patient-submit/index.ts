@@ -123,6 +123,7 @@ Deno.serve(async (req) => {
     const bridgeBody=await safeJson(bridgeResponse);
     if (bridgeBody?.stage==="oauth") {
       await finish("failed",{response_status:Number(bridgeBody.upstream_status??bridgeResponse.status),error_code:"oauth_failed",error_message_sanitized:"SATUSEHAT Sandbox OAuth2 request failed in AWS bridge"});
+      await admin.from("audit_logs").insert({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create",entity_type:"integration_transaction",entity_id:tx.id,outcome:"failure",metadata:{environment:"sandbox",stage:"oauth",fhir_resource_id:resourceId,approval_id:approvalId}});
       return reply({success:false,stage:"oauth",http_status:Number(bridgeBody.upstream_status??bridgeResponse.status),transaction_id:tx.id,error:"Sandbox OAuth2 failed; no Patient request was sent"},502);
     }
     if (bridgeBody?.stage==="bridge") throw new Error("aws_bridge_outcome_unknown");
