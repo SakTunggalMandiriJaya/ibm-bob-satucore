@@ -128,11 +128,11 @@ def _verify_assertion(token, secret):
     return claims
 
 
-def _read_secret(tenant_id):
-    mapping = json.loads(os.environ["TENANT_SECRET_MAP"])
+def _read_secret(organization_id):
+    mapping = json.loads(os.environ["ORGANIZATION_SECRET_MAP"])
     if not isinstance(mapping, dict):
         raise ValueError("Tenant Sandbox credential mapping is invalid")
-    secret_id = mapping.get(tenant_id)
+    secret_id = mapping.get(organization_id)
     if not isinstance(secret_id, str) or not secret_id:
         raise ValueError("Tenant Sandbox credential mapping is not configured")
     value = secrets.get_secret_value(SecretId=secret_id).get("SecretString")
@@ -199,7 +199,7 @@ def lambda_handler(event, context):
         # Local organization/resource/approval identifiers are signed claims.
         # The Supabase Edge Function is the transaction authority and signs only
         # after it has rechecked the exact approved resource and facility scope.
-        client_id, client_secret = _read_secret(tenant_id)
+        client_id, client_secret = _read_secret(claims["organization_id"])
         token_data = urllib.parse.urlencode({
             "client_id": client_id,
             "client_secret": client_secret,
@@ -266,6 +266,22 @@ def lambda_handler(event, context):
             and isinstance(minimized["id"], str)
             and bool(minimized["id"])
         )
+        if 200 <= fhir_status < 300 and not ok:
+            return _response(502, {
+                "success": False,
+                "stage": "outcome_unknown",
+                "outcome_unknown": True,
+                "http_status": fhir_status,
+                "error": "SATUSEHAT returned success without a verifiable Patient resource ID; reconcile before retrying",
+            })
+        if fhir_status >= 500:
+            return _response(502, {
+                "success": False,
+                "stage": "outcome_unknown",
+                "outcome_unknown": True,
+                "http_status": fhir_status,
+                "error": "SATUSEHAT returned a server error; Patient creation outcome is unknown and must be reconciled before retrying",
+            })
         return _response(200 if ok else 502, {
             "success": ok,
             "stage": "submitted" if ok else "satusehat_response",
