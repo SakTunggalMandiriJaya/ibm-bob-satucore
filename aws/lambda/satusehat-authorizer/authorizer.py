@@ -5,7 +5,7 @@ import urllib.parse
 import urllib.request
 
 
-def _request_json(url, headers, timeout=8):
+def _request_json(url, headers, timeout=4):
     request = urllib.request.Request(url, headers=headers, method="GET")
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
