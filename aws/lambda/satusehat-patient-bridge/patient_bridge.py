@@ -113,7 +113,7 @@ def _verify_assertion(token, secret):
     required = (
         "iss", "aud", "sub", "tenant_id", "organization_id",
         "satusehat_organization_id", "fhir_resource_id", "approval_id",
-        "payload_hash", "idempotency_key", "role",
+        "payload_hash", "credential_fingerprint", "idempotency_key", "role",
     )
     if any(not isinstance(claims.get(key), str) or not claims[key] for key in required):
         raise ValueError("Bridge assertion is missing required claims")
@@ -123,6 +123,8 @@ def _verify_assertion(token, secret):
         raise ValueError("Bridge assertion role is not permitted")
     if len(claims["payload_hash"]) != 64 or any(c not in "0123456789abcdef" for c in claims["payload_hash"]):
         raise ValueError("Bridge assertion payload hash is invalid")
+    if len(claims["credential_fingerprint"]) != 64 or any(c not in "0123456789abcdef" for c in claims["credential_fingerprint"]):
+        raise ValueError("Bridge assertion credential fingerprint is invalid")
     if len(claims["idempotency_key"]) < 16 or len(claims["idempotency_key"]) > 200:
         raise ValueError("Bridge assertion idempotency key is invalid")
     return claims
@@ -200,6 +202,14 @@ def lambda_handler(event, context):
         # The Supabase Edge Function is the transaction authority and signs only
         # after it has rechecked the exact approved resource and facility scope.
         client_id, client_secret = _read_secret(claims["organization_id"])
+        actual_credential_fingerprint = hashlib.sha256(
+            (client_id + ":" + client_secret).encode("utf-8")
+        ).hexdigest()
+        if not hmac.compare_digest(actual_credential_fingerprint, claims["credential_fingerprint"]):
+            return _response(403, {
+                "success": False,
+                "error": "Selected Sandbox credentials do not match the verified facility connection",
+            })
         token_data = urllib.parse.urlencode({
             "client_id": client_id,
             "client_secret": client_secret,
