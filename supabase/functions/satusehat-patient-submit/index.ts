@@ -72,14 +72,13 @@ Deno.serve(async (req) => {
   try { verifiedScopes=JSON.parse(verifiedScopesRaw); } catch { verifiedScopes={}; }
   if (!Array.isArray(verifiedScopes[tenantId]) || !verifiedScopes[tenantId].includes(org.satusehat_organization_id)) return reply({success:false,stage:"facility_scope",error:"This tenant and SATUSEHAT Organization ID are not in the backend-verified Sandbox facility-scope allowlist"},409);
   if (resource.payload?.managingOrganization?.identifier?.value && resource.payload.managingOrganization.identifier.value!==org.satusehat_organization_id) return reply({success:false,stage:"facility_scope",error:"FHIR Patient managingOrganization does not match the authorized facility"},409);
-  const clientId=Deno.env.get(connection.client_id_reference);
-  const clientSecret=Deno.env.get(connection.client_secret_reference);
-  if (!clientId || !clientSecret) return reply({success:false,stage:"credentials",error:"Configured Sandbox credential references are not present in Edge Function Secrets"},409);
   const tokenUrl=connection.token_url;
   const apiBase=connection.api_base_url?.replace(/\/+$/,"");
   let tokenParsed:URL,apiParsed:URL; try { tokenParsed=new URL(tokenUrl); apiParsed=new URL(apiBase); } catch { return reply({success:false,stage:"configuration",error:"Invalid Sandbox URL"},409); }
   if (!tokenUrl || !apiBase || tokenParsed.protocol!=="https:" || apiParsed.protocol!=="https:" || tokenParsed.hostname!=="api-satusehat-stg.dto.kemkes.go.id" || apiParsed.hostname!=="api-satusehat-stg.dto.kemkes.go.id" || tokenParsed.pathname!=="/oauth2/v1/accesstoken" || (apiParsed.pathname!=="" && apiParsed.pathname!=="/fhir-r4/v1") || tokenParsed.searchParams.get("grant_type")!=="client_credentials") return reply({success:false,stage:"configuration",error:"Only the documented SATUSEHAT Sandbox OAuth2 and FHIR API paths are permitted"},409);
-  const endpoint=apiBase.endsWith("/fhir-r4/v1") ? apiBase+"/Patient" : apiBase+"/fhir-r4/v1/Patient";
+  const awsBridgeUrl=Deno.env.get("SATUSEHAT_AWS_PATIENT_BRIDGE_URL");
+  let bridgeParsed:URL; try { bridgeParsed=new URL(awsBridgeUrl ?? ""); } catch { return reply({success:false,stage:"configuration",error:"AWS Patient bridge URL is not configured"},409); }
+  if (bridgeParsed.protocol!=="https:" || bridgeParsed.hostname!=="vpwt4mhknc.execute-api.ap-southeast-3.amazonaws.com" || bridgeParsed.pathname!=="/patient-submit" || bridgeParsed.search || bridgeParsed.hash) return reply({success:false,stage:"configuration",error:"Only the approved SATUCORE Sandbox Patient bridge route is permitted"},409);
   const {data:prior,error:priorErr}=await admin.from("integration_transactions").select("id,transaction_status,response_status,response_body,error_code,error_message_sanitized,fhir_resource_id,transaction_type").eq("tenant_id",tenantId).eq("idempotency_key",idempotencyKey).maybeSingle();
   if (priorErr) return reply({success:false,stage:"transaction",error:"Could not check idempotency ledger"},500);
   if (prior) {
@@ -119,15 +118,17 @@ Deno.serve(async (req) => {
     }
   };
   try {
-    const tokenResponse=await fetch(tokenUrl,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded",Accept:"application/json"},body:new URLSearchParams({client_id:clientId,client_secret:clientSecret}),redirect:"error",signal:AbortSignal.timeout(20000)});
-    const tokenBody=await safeJson(tokenResponse);
-    if (!tokenResponse.ok || !tokenBody.access_token) {
-      await finish("failed",{response_status:tokenResponse.status,error_code:"oauth_failed",error_message_sanitized:"SATUSEHAT OAuth2 token request failed"});
-      return reply({success:false,stage:"oauth",http_status:tokenResponse.status,transaction_id:tx.id,error:"Sandbox OAuth2 failed; no Patient request was sent"},502);
-    }
     patientRequestStarted=true;
-    const response=await fetch(endpoint,{method:"POST",headers:{Authorization:"Bearer "+String(tokenBody.access_token), "Content-Type":"application/fhir+json",Accept:"application/fhir+json"},body:JSON.stringify(resource.payload),redirect:"error",signal:AbortSignal.timeout(30000)});
-    const responseBody=await safeJson(response);
+    const bridgeResponse=await fetch(awsBridgeUrl,{method:"POST",headers:{Authorization:authHeader,"Content-Type":"application/json","x-satucore-tenant-id":tenantId,"x-satucore-organization-id":org.satusehat_organization_id},body:JSON.stringify({patient:resource.payload}),redirect:"error",signal:AbortSignal.timeout(29000)});
+    const bridgeBody=await safeJson(bridgeResponse);
+    if (bridgeBody?.stage==="oauth") {
+      await finish("failed",{response_status:Number(bridgeBody.upstream_status??bridgeResponse.status),error_code:"oauth_failed",error_message_sanitized:"SATUSEHAT Sandbox OAuth2 request failed in AWS bridge"});
+      return reply({success:false,stage:"oauth",http_status:Number(bridgeBody.upstream_status??bridgeResponse.status),transaction_id:tx.id,error:"Sandbox OAuth2 failed; no Patient request was sent"},502);
+    }
+    if (bridgeBody?.stage==="bridge") throw new Error("aws_bridge_outcome_unknown");
+    const responseStatus=Number(bridgeBody?.http_status??bridgeResponse.status);
+    const responseBody=bridgeBody?.response??{};
+    const response={ok:bridgeResponse.ok && bridgeBody?.success===true,status:responseStatus};
     const isFhirSuccess=response.ok && responseBody?.resourceType==="Patient" && typeof responseBody?.id==="string";
     const minimized={resourceType:responseBody?.resourceType??null,id:responseBody?.id??null,issue:Array.isArray(responseBody?.issue)?responseBody.issue.slice(0,10).map((x:any)=>({severity:x?.severity??null,code:x?.code??null})):undefined,meta:responseBody?.meta??undefined};
     if (isFhirSuccess) {
