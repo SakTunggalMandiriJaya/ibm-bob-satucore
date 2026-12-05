@@ -14,15 +14,24 @@ Supabase Edge Function `satusehat-patient-submit` remains the policy and transac
 - Payload format: `2.0`; simple responses enabled.
 - Identity source: `$request.header.Authorization`.
 - Result TTL: `0` (avoid cross-tenant cache reuse).
-- Environment: `SUPABASE_URL`, `SUPABASE_ANON_KEY`.
+- Environment: `SUPABASE_URL`, `SUPABASE_ANON_KEY` (the Supabase publishable key is suitable for the `apikey` header; the caller JWT is separately verified by Supabase Auth).
 - The authorizer must fail closed for missing headers, invalid token, no active membership, tenant mismatch, role mismatch, PostgREST/Auth errors.
 
 ## Patient bridge Lambda configuration
 - Runtime Python 3.12+; handler `patient_bridge.lambda_handler`.
-- Environment: `TENANT_SECRET_MAP` JSON mapping exact tenant UUIDs to Secrets Manager secret ARNs/names; optional JSON key overrides `SATUSEHAT_CLIENT_ID_KEY` and `SATUSEHAT_CLIENT_SECRET_KEY`.
-- Execution role: `secretsmanager:GetSecretValue` only for the two approved `SATUCORE/SATUSEHAT/Sandbox/*` secret ARNs, plus CloudWatch Logs.
+- Environment: `TENANT_SECRET_MAP` JSON mapping exact tenant UUIDs to Secrets Manager secret ARNs/names; the current Sandbox secret JSON uses `client_id` and `client_secret`; optional JSON key overrides `SATUSEHAT_CLIENT_ID_KEY` and `SATUSEHAT_CLIENT_SECRET_KEY`.
+- Execution role: `secretsmanager:GetSecretValue` only for the two approved `SATUCORE/SATUSEHAT/Sandbox/*` secret ARNs, plus CloudWatch Logs. The only currently available SATUCORE Lambda role also grants this access to the authorizer; split the role before Production.
 - Do not add Supabase service-role key or AWS access keys to this function or browser.
 - Fixed SATUSEHAT Sandbox OAuth and FHIR endpoints; no caller-controlled URL.
+
+## Supabase Edge Function configuration
+Set the server-side Edge Function secret only after the AWS route is deployed:
+
+```powershell
+supabase secrets set SATUSEHAT_AWS_PATIENT_BRIDGE_URL=https://vpwt4mhknc.execute-api.ap-southeast-3.amazonaws.com/patient-submit --project-ref vffribtxjxzkydfwrqre
+```
+
+Do not set this in Vite/browser environment variables.
 
 ## API Gateway
 - Add a separate `POST /patient-submit` route, Lambda integration payload 2.0, 30-second timeout.
