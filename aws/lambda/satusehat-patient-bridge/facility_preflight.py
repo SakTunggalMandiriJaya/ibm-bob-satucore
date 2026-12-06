@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import os
 import time
 import urllib.error
@@ -102,8 +103,13 @@ def lambda_handler(event, context):
             return patient_bridge._response(502, {"success": False, "stage": "oauth", "oauth_http_status": token_status, "error": "Sandbox OAuth preflight failed; no Patient request was sent"})
         token_type = str(token.get("token_type", "")).strip().lower()
         expires_in = token.get("expires_in")
-        if token_type not in ("bearertoken", "bearer") or not isinstance(expires_in, (int, float)) or isinstance(expires_in, bool) or expires_in <= 0:
-            LOGGER.warning("facility_preflight_oauth_contract_invalid token_type_present=%s expires_in_valid=%s", bool(token_type), isinstance(expires_in, (int, float)) and not isinstance(expires_in, bool) and expires_in > 0)
+        try:
+            expires_seconds = float(expires_in) if not isinstance(expires_in, bool) else 0
+        except (TypeError, ValueError):
+            expires_seconds = 0
+        expires_in_valid = math.isfinite(expires_seconds) and expires_seconds > 0
+        if token_type not in ("bearertoken", "bearer") or not expires_in_valid:
+            LOGGER.warning("facility_preflight_oauth_contract_invalid token_type_present=%s expires_in_valid=%s", bool(token_type), expires_in_valid)
             return patient_bridge._response(502, {"success": False, "stage": "oauth_response", "oauth_http_status": token_status, "error": "Sandbox OAuth response did not contain a valid Bearer token contract"})
         stage = "fhir_metadata_request"
         request = urllib.request.Request(
