@@ -100,7 +100,7 @@ class FacilityPreflightTests(unittest.TestCase):
     @patch.object(facility_preflight.patient_bridge, "_read_secret", return_value=("client-id", "client-secret"))
     @patch.object(facility_preflight.patient_bridge, "_read_assertion_secret", return_value=SECRET)
     def test_verifies_oauth_fhir_r4_and_exact_organization(self, _assertion, _credentials, post, urlopen):
-        post.return_value = (200, {"access_token": "synthetic-token"})
+        post.return_value = (200, {"access_token": "synthetic-token", "token_type": "BearerToken", "expires_in": "3599"})
         urlopen.side_effect = [
             Response(200, {"resourceType": "CapabilityStatement", "fhirVersion": "4.0.1"}),
             Response(200, {"resourceType": "Organization", "id": SATU_ORG}),
@@ -118,7 +118,7 @@ class FacilityPreflightTests(unittest.TestCase):
     @patch.object(facility_preflight.patient_bridge, "_read_secret", return_value=("client-id", "client-secret"))
     @patch.object(facility_preflight.patient_bridge, "_read_assertion_secret", return_value=SECRET)
     def test_rejects_organization_id_mismatch(self, _assertion, _credentials, post, urlopen):
-        post.return_value = (200, {"access_token": "synthetic-token"})
+        post.return_value = (200, {"access_token": "synthetic-token", "token_type": "BearerToken", "expires_in": "3599"})
         urlopen.side_effect = [
             Response(200, {"resourceType": "CapabilityStatement", "fhirVersion": "4.0.1"}),
             Response(200, {"resourceType": "Organization", "id": "different-org"}),
