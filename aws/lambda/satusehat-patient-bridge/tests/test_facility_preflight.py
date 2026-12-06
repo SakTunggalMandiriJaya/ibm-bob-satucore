@@ -72,6 +72,7 @@ def _event(assertion=None, context=None):
 class Response:
     def __init__(self, status, body):
         self.status = status
+        self.headers = {"Content-Type": "application/fhir+json"}
         self.body = json.dumps(body).encode()
 
     def __enter__(self):
