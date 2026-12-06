@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import logging
 import os
 import time
 import urllib.error
@@ -12,6 +13,7 @@ import patient_bridge
 
 FHIR_BASE = "https://api-satusehat-stg.dto.kemkes.go.id/fhir-r4/v1"
 MAX_PREFLIGHT_ASSERTION_TTL = 120
+LOGGER = logging.getLogger(__name__)
 
 
 def _verify_preflight_assertion(token, secret):
@@ -55,24 +57,32 @@ def lambda_handler(event, context):
     assertion = headers.get("x-satucore-bridge-assertion", "").strip()
     if not local_org_id or not satusehat_org_id or not assertion:
         return patient_bridge._response(403, {"success": False, "error": "Signed facility preflight authorization is required"})
+    stage = "assertion_secret"
     try:
         secret = patient_bridge._read_assertion_secret()
+        stage = "assertion_verification"
         claims = _verify_preflight_assertion(assertion, secret)
+        stage = "facility_context"
         if (claims["tenant_id"] != tenant_id or claims["sub"] != user_id or claims["role"] != role
             or claims["organization_id"] != local_org_id
             or claims["satusehat_organization_id"] != satusehat_org_id):
             return patient_bridge._response(403, {"success": False, "error": "Preflight authorization does not match the authenticated facility context"})
+        stage = "credential_lookup"
         client_id, client_secret = patient_bridge._read_secret(local_org_id)
+        stage = "credential_fingerprint"
         fingerprint = hashlib.sha256((client_id + ":" + client_secret).encode("utf-8")).hexdigest()
         if not hmac.compare_digest(fingerprint, claims["credential_fingerprint"]):
             return patient_bridge._response(403, {"success": False, "error": "Sandbox credentials do not match the selected facility connection"})
         token_body = urllib.parse.urlencode({"client_id": client_id, "client_secret": client_secret}).encode("utf-8")
+        stage = "oauth_request"
         token_status, token = patient_bridge._post(
             patient_bridge.TOKEN_URL, token_body,
             {"content-type": "application/x-www-form-urlencoded", "accept": "application/json"}, 10
         )
+        stage = "oauth_response"
         if not 200 <= token_status < 300 or not isinstance(token, dict) or not token.get("access_token"):
             return patient_bridge._response(502, {"success": False, "stage": "oauth", "oauth_http_status": token_status, "error": "Sandbox OAuth preflight failed; no Patient request was sent"})
+        stage = "fhir_metadata_request"
         request = urllib.request.Request(
             FHIR_BASE + "/metadata",
             headers={"authorization": "Bearer " + str(token["access_token"]), "accept": "application/fhir+json"},
@@ -84,9 +94,11 @@ def lambda_handler(event, context):
                 metadata = json.loads(response.read(1_000_000).decode("utf-8"))
         except urllib.error.HTTPError as error:
             return patient_bridge._response(502, {"success": False, "stage": "fhir_metadata", "oauth_http_status": token_status, "fhir_http_status": error.code, "error": "Sandbox FHIR metadata check failed"})
+        stage = "fhir_metadata_validation"
         if metadata_status < 200 or metadata_status >= 300 or not isinstance(metadata, dict) or metadata.get("resourceType") != "CapabilityStatement" or metadata.get("fhirVersion") != "4.0.1":
             return patient_bridge._response(502, {"success": False, "stage": "fhir_metadata", "oauth_http_status": token_status, "fhir_http_status": metadata_status, "error": "Sandbox FHIR R4 CapabilityStatement verification failed"})
         # Verify the supplied SATUSEHAT Organization ID against the FHIR server.
+        stage = "organization_request"
         org_request = urllib.request.Request(
             FHIR_BASE + "/Organization/" + urllib.parse.quote(satusehat_org_id, safe=""),
             headers={"authorization": "Bearer " + str(token["access_token"]), "accept": "application/fhir+json"},
@@ -98,6 +110,7 @@ def lambda_handler(event, context):
                 org_resource = json.loads(response.read(500_000).decode("utf-8"))
         except urllib.error.HTTPError as error:
             return patient_bridge._response(502, {"success": False, "stage": "organization", "oauth_http_status": token_status, "fhir_http_status": error.code, "error": "SATUSEHAT Organization verification failed"})
+        stage = "organization_validation"
         if org_status < 200 or org_status >= 300 or not isinstance(org_resource, dict) or org_resource.get("resourceType") != "Organization" or org_resource.get("id") != satusehat_org_id:
             return patient_bridge._response(409, {"success": False, "stage": "organization", "fhir_http_status": org_status, "error": "SATUSEHAT Organization ID could not be verified against the selected credentials"})
         return patient_bridge._response(200, {
@@ -109,7 +122,9 @@ def lambda_handler(event, context):
             "organization_http_status": org_status, "organization_verified": True,
             "patient_submission_enabled": False
         })
-    except (ValueError, KeyError, json.JSONDecodeError):
-        return patient_bridge._response(400, {"success": False, "error": "Invalid preflight request or bridge configuration"})
-    except Exception:
-        return patient_bridge._response(503, {"success": False, "stage": "preflight_transport", "error": "Sandbox facility preflight could not be completed"})
+    except (ValueError, KeyError, json.JSONDecodeError) as exc:
+        LOGGER.warning("facility_preflight_rejected stage=%s error_type=%s", stage, type(exc).__name__)
+        return patient_bridge._response(400, {"success": False, "stage": stage, "diagnostic_code": "preflight_input_or_configuration_invalid", "error": "Invalid preflight request or bridge configuration"})
+    except Exception as exc:
+        LOGGER.exception("facility_preflight_unexpected stage=%s error_type=%s", stage, type(exc).__name__)
+        return patient_bridge._response(503, {"success": False, "stage": stage, "diagnostic_code": "preflight_unexpected_failure", "error": "Sandbox facility preflight could not be completed"})
