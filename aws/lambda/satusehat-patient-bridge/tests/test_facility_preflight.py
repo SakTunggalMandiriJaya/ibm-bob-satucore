@@ -132,6 +132,9 @@ class FacilityPreflightTests(unittest.TestCase):
     def test_rejects_wrong_assertion_purpose(self, _secret):
         result = facility_preflight.lambda_handler(_event(assertion=_assertion(purpose="patient_submit")), None)
         self.assertEqual(result["statusCode"], 400)
+        body = json.loads(result["body"])
+        self.assertEqual(body["stage"], "assertion_verification")
+        self.assertEqual(body["diagnostic_code"], "preflight_input_or_configuration_invalid")
 
 
 if __name__ == "__main__":
