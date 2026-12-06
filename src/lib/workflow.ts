@@ -3,7 +3,7 @@ import { supabase } from './supabase'
 
 export type SourceRow = Record<string, string>
 export type Mapping = { source: string; target: string; confidence: number; approved: boolean }
-export type Workspace = { tenantId: string; tenantName: string; role: string; organizationId: string | null; organizationName: string | null; userId: string }
+export type Workspace = { tenantId: string; tenantName: string; role: string; organizationId: string | null; organizationName: string | null; satusehatOrganizationId: string | null; userId: string }
 
 function client() {
   if (!supabase) throw new Error('Supabase connection is not configured.')
@@ -20,7 +20,7 @@ export async function getWorkspace(session: Session): Promise<Workspace> {
   if (memberships.length > 1) throw new Error('This account belongs to multiple clinics. Workspace selection is required before continuing.')
   const membership: any = memberships[0]
   const { data: orgs, error: orgError } = await db.from('organizations')
-    .select('id,name').eq('tenant_id', membership.tenant_id).eq('active', true).order('created_at')
+    .select('id,name,satusehat_organization_id').eq('tenant_id', membership.tenant_id).eq('active', true).order('created_at')
   if (orgError) throw orgError
   if ((orgs ?? []).length > 1) throw new Error('This clinic has multiple active Organizations. Select the facility explicitly before importing or submitting data.')
   return {
@@ -29,6 +29,7 @@ export async function getWorkspace(session: Session): Promise<Workspace> {
     role: membership.role,
     organizationId: orgs?.[0]?.id ?? null,
     organizationName: orgs?.[0]?.name ?? null,
+    satusehatOrganizationId: orgs?.[0]?.satusehat_organization_id ?? null,
     userId: session.user.id
   }
 }
