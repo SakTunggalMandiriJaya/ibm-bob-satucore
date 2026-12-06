@@ -46,6 +46,24 @@ def _verify_preflight_assertion(token, secret):
     return claims
 
 
+def _body_format(raw):
+    if not raw: return 'empty'
+    stripped = raw.lstrip()
+    if stripped.startswith((b'<!DOCTYPE html', b'<html', b'<HTML')): return 'html'
+    if stripped.startswith((b'<?xml', b'<')): return 'xml_or_markup'
+    if stripped.startswith((b'{', b'[')): return 'json_like'
+    return 'non_json'
+
+def _read_fhir_json(response, stage, max_bytes):
+    content_type = response.headers.get('Content-Type', '').split(';')[0].strip().lower()
+    raw = response.read(max_bytes)
+    try:
+        parsed = json.loads(raw.decode('utf-8'))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        LOGGER.warning('facility_preflight_non_json stage=%s http_status=%s content_type=%s body_bytes=%s body_format=%s', stage, response.status, content_type or 'missing', len(raw), _body_format(raw))
+        raise ValueError('FHIR response was not valid JSON')
+    return parsed, content_type, len(raw)
+
 def lambda_handler(event, context):
     auth = (((event.get("requestContext") or {}).get("authorizer") or {}).get("lambda") or {})
     tenant_id, user_id, role = auth.get("tenant_id"), auth.get("user_id"), auth.get("role")
@@ -82,6 +100,11 @@ def lambda_handler(event, context):
         stage = "oauth_response"
         if not 200 <= token_status < 300 or not isinstance(token, dict) or not token.get("access_token"):
             return patient_bridge._response(502, {"success": False, "stage": "oauth", "oauth_http_status": token_status, "error": "Sandbox OAuth preflight failed; no Patient request was sent"})
+        token_type = str(token.get("token_type", "")).strip().lower()
+        expires_in = token.get("expires_in")
+        if token_type not in ("bearertoken", "bearer") or not isinstance(expires_in, (int, float)) or isinstance(expires_in, bool) or expires_in <= 0:
+            LOGGER.warning("facility_preflight_oauth_contract_invalid token_type_present=%s expires_in_valid=%s", bool(token_type), isinstance(expires_in, (int, float)) and not isinstance(expires_in, bool) and expires_in > 0)
+            return patient_bridge._response(502, {"success": False, "stage": "oauth_response", "oauth_http_status": token_status, "error": "Sandbox OAuth response did not contain a valid Bearer token contract"})
         stage = "fhir_metadata_request"
         request = urllib.request.Request(
             FHIR_BASE + "/metadata",
@@ -91,9 +114,14 @@ def lambda_handler(event, context):
         try:
             with urllib.request.urlopen(request, timeout=12) as response:
                 metadata_status = response.status
-                metadata = json.loads(response.read(1_000_000).decode("utf-8"))
+                metadata, metadata_content_type, metadata_bytes = _read_fhir_json(response, "fhir_metadata", 1_000_000)
         except urllib.error.HTTPError as error:
-            return patient_bridge._response(502, {"success": False, "stage": "fhir_metadata", "oauth_http_status": token_status, "fhir_http_status": error.code, "error": "Sandbox FHIR metadata check failed"})
+            content_type = error.headers.get("Content-Type", "").split(";")[0].strip().lower()
+            raw = error.read(1_000_000)
+            LOGGER.warning("facility_preflight_fhir_http_error stage=fhir_metadata http_status=%s content_type=%s body_bytes=%s body_format=%s", error.code, content_type or "missing", len(raw), _body_format(raw))
+            return patient_bridge._response(502, {"success": False, "stage": "fhir_metadata", "oauth_http_status": token_status, "fhir_http_status": error.code, "fhir_content_type": content_type or None, "fhir_body_bytes": len(raw), "error": "Sandbox FHIR metadata check failed"})
+        except ValueError:
+            return patient_bridge._response(502, {"success": False, "stage": "fhir_metadata", "oauth_http_status": token_status, "fhir_http_status": metadata_status, "fhir_content_type": metadata_content_type or None, "fhir_body_bytes": metadata_bytes, "error": "Sandbox FHIR metadata response was not valid JSON"})
         stage = "fhir_metadata_validation"
         if metadata_status < 200 or metadata_status >= 300 or not isinstance(metadata, dict) or metadata.get("resourceType") != "CapabilityStatement" or metadata.get("fhirVersion") != "4.0.1":
             return patient_bridge._response(502, {"success": False, "stage": "fhir_metadata", "oauth_http_status": token_status, "fhir_http_status": metadata_status, "error": "Sandbox FHIR R4 CapabilityStatement verification failed"})
@@ -107,9 +135,14 @@ def lambda_handler(event, context):
         try:
             with urllib.request.urlopen(org_request, timeout=12) as response:
                 org_status = response.status
-                org_resource = json.loads(response.read(500_000).decode("utf-8"))
+                org_resource, org_content_type, org_bytes = _read_fhir_json(response, "organization", 500_000)
         except urllib.error.HTTPError as error:
-            return patient_bridge._response(502, {"success": False, "stage": "organization", "oauth_http_status": token_status, "fhir_http_status": error.code, "error": "SATUSEHAT Organization verification failed"})
+            content_type = error.headers.get("Content-Type", "").split(";")[0].strip().lower()
+            raw = error.read(500_000)
+            LOGGER.warning("facility_preflight_fhir_http_error stage=organization http_status=%s content_type=%s body_bytes=%s body_format=%s", error.code, content_type or "missing", len(raw), _body_format(raw))
+            return patient_bridge._response(502, {"success": False, "stage": "organization", "oauth_http_status": token_status, "fhir_http_status": error.code, "fhir_content_type": content_type or None, "fhir_body_bytes": len(raw), "error": "SATUSEHAT Organization verification failed"})
+        except ValueError:
+            return patient_bridge._response(502, {"success": False, "stage": "organization", "oauth_http_status": token_status, "fhir_http_status": org_status, "fhir_content_type": org_content_type or None, "fhir_body_bytes": org_bytes, "error": "SATUSEHAT Organization response was not valid JSON"})
         stage = "organization_validation"
         if org_status < 200 or org_status >= 300 or not isinstance(org_resource, dict) or org_resource.get("resourceType") != "Organization" or org_resource.get("id") != satusehat_org_id:
             return patient_bridge._response(409, {"success": False, "stage": "organization", "fhir_http_status": org_status, "error": "SATUSEHAT Organization ID could not be verified against the selected credentials"})
