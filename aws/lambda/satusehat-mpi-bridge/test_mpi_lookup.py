@@ -64,7 +64,7 @@ class AssertionTests(unittest.TestCase):
 
     def test_invalid_signature_rejected(self):
         token = signed_assertion(self.secret, valid_claims(self.now))
-        token = token[:-1] + ("A" if token[-1] != "A" else "B")
+        parts = token.split(".")\n        signature = parts[2]\n        parts[2] = ("A" if signature[0] != "A" else "B") + signature[1:]\n        token = ".".join(parts)
         with mock.patch.object(mpi.time, "time", return_value=self.now + 1):
             with self.assertRaises(ValueError):
                 mpi._verify_assertion(token, self.secret)
