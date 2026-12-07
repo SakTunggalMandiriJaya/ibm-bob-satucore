@@ -35,7 +35,8 @@ describe("P1.3 Patient submission reconciliation safeguards", () => {
 
   it("reconciliation helper safely returns false on recovery-write failure", () => {
     const helperStart = source.indexOf("const markReconciliation=async()=>");
-    const helperEnd = source.indexOf("\n  try {", helperStart);
+    const helperEnd = source.indexOf("
+  try {", helperStart);
     const helper = source.slice(helperStart, helperEnd);
 
     expect(helper).toContain("return false;");
@@ -77,7 +78,10 @@ describe("P1.3 Patient submission reconciliation safeguards", () => {
 
   it("does not automatically retry when the network outcome is unknown", () => {
     expect(source).toContain('await finish("reconciliation_required"');
-    expect(source).toContain("network_outcome_unknown");\n    expect(source).toContain("returnedPatientId.length>0");\n    expect(source).toContain('"Content-Type":"application/json",Accept:"application/json"');\n    expect(source).not.toContain('finish("retry_pending"');
+    expect(source).toContain("network_outcome_unknown");
+    expect(source).toContain("returnedPatientId.length>0");
+    expect(source).toContain('"Content-Type":"application/json",Accept:"application/json"');
+    expect(source).not.toContain('finish("retry_pending"');
     expect(source).toMatch(/Check SATUSEHAT before any retry/i);
   });
 });
