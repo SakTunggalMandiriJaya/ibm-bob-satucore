@@ -394,13 +394,18 @@ export function normalizePatient(row: SourceRow, fields: Mapping[]) {
 
   if (!['male','female','other','unknown'].includes(gender)) issues.push({code:'GENDER_INVALID',severity:'error',message:'Administrative gender is outside the FHIR R4 code set.',path:'Patient.gender'})
 
-  const fhir = {
+  const fhirIdentifiers = [
+    ...(nik ? [{ use:'official', system:'https://fhir.kemkes.go.id/id/nik', value:nik }] : []),
+    ...(mrn ? [{ use:'usual', type:{text:'Medical record number'}, system:'urn:satucore:source-mrn', value:mrn }] : [])
+  ]
+
+  const fhir = {
 
     resourceType:'Patient',
 
     meta:{profile:['https\://fhir.kemkes.go.id/r4/StructureDefinition/Patient']},
 
-    ...(mrn ? {identifier:[{use:'usual',type:{text:'Medical record number'},system:'urn:satucore:source-mrn',value:mrn}]} : {}),
+    ...(fhirIdentifiers.length ? {identifier:fhirIdentifiers} : {}),
 
     active:true,
 

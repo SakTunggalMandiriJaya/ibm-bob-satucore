@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { patientDraftHashes, validatePatientLocally, validationAuditOutcome, type Mapping, type SourceRow } from '../src/lib/workflow'
+import { normalizePatient, patientDraftHashes, validatePatientLocally, validationAuditOutcome, type Mapping, type SourceRow } from '../src/lib/workflow'
 
 const fields: Mapping[] = [
   { source: 'mrn', target: 'identifier', confidence: 1, approved: true },
@@ -17,6 +17,41 @@ describe('local Patient draft validation', () => {
   it('rejects impossible calendar dates', () => expect(codes({ ...row, dob: '2025-02-29' })).toContain('BIRTH_DATE_INVALID'))
   it('rejects future dates', () => expect(codes({ ...row, dob: '2999-01-01' })).toContain('BIRTH_DATE_FUTURE'))
   it('rejects invalid administrative gender', () => expect(codes({ ...row, gender: 'nonbinary' })).toContain('GENDER_INVALID'))
+  it('maps an approved patient NIK to the official SATUSEHAT identifier and preserves the local MRN', () => {
+    const nationalIdentifierMapping: Mapping = { source: 'nik', target: 'national_identifier', confidence: 1, approved: true }
+    const normalized = normalizePatient({ ...row, nik: '0000000000000001' }, [...fields, nationalIdentifierMapping])
+    const identifiers = normalized.fhir.identifier as Array<Record<string, unknown>>
+
+    expect(identifiers).toEqual(expect.arrayContaining([
+      { use: 'official', system: 'https://fhir.kemkes.go.id/id/nik', value: '0000000000000001' },
+      { use: 'usual', type: { text: 'Medical record number' }, system: 'urn:satucore:source-mrn', value: 'M-1' },
+    ]))
+    expect(normalized.canonical.source_identifiers).toEqual(expect.arrayContaining([
+      { system: 'urn:satucore:source-nik', value: '0000000000000001' },
+    ]))
+  })
+
+  it('does not emit a SATUSEHAT NIK identifier from an unapproved mapping', () => {
+    const nationalIdentifierMapping: Mapping = { source: 'nik', target: 'national_identifier', confidence: 1, approved: false }
+    const normalized = normalizePatient({ ...row, nik: '0000000000000001' }, [...fields, nationalIdentifierMapping])
+    const identifiers = (normalized.fhir.identifier ?? []) as Array<Record<string, unknown>>
+
+    expect(identifiers.some(identifier => identifier.system === 'https://fhir.kemkes.go.id/id/nik')).toBe(false)
+    expect(identifiers).toEqual(expect.arrayContaining([
+      { use: 'usual', type: { text: 'Medical record number' }, system: 'urn:satucore:source-mrn', value: 'M-1' },
+    ]))
+  })
+
+  it('includes the national identifier in the approved FHIR payload hash', async () => {
+    const nationalIdentifierMapping: Mapping = { source: 'nik', target: 'national_identifier', confidence: 1, approved: true }
+    const mapping = [...fields, nationalIdentifierMapping]
+    const first = await patientDraftHashes({ ...row, nik: '0000000000000001' }, mapping)
+    const second = await patientDraftHashes({ ...row, nik: '0000000000000002' }, mapping)
+
+    expect(first.payloadHash).not.toBe(second.payloadHash)
+    expect(first.inputHash).not.toBe(second.inputHash)
+  })
+
   it('maps validation statuses to audit_logs outcomes accepted by the database', () => {
     expect(validationAuditOutcome('passed')).toBe('success')
     expect(validationAuditOutcome('warning')).toBe('blocked')

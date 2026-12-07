@@ -26,6 +26,30 @@ describe("P1.1 actual FHIR payload integrity", () => {
     expect(source).toMatch(/if \(computedHash!==actualHash\).*?409\);/);
   });
 
+
+  it("requires the SATUSEHAT Patient profile in metadata and the FHIR payload", () => {
+    expect(source).toContain("const patientProfileUrl=\"https://fhir.kemkes.go.id/r4/StructureDefinition/Patient\"");
+    expect(source).toContain("hasPatientProfile(resource.profile_urls)");
+    expect(source).toContain("hasPatientProfile(resource.payload?.meta?.profile)");
+  });
+
+  it("requires an official 16-digit patient NIK before any outbound request", () => {
+    expect(source).toContain("https://fhir.kemkes.go.id/id/nik");
+    expect(source).toContain('identifier?.use==="official"');
+    expect(source).toContain('/^[0-9]{16}$/');
+    expect(source).toContain("NIK-Ibu submission is not enabled in this release");
+    expect(source.indexOf("const hasOfficialPatientNik")).toBeLessThan(source.indexOf("fetch(tokenUrl"));
+  });
+
+
+  it("verifies the outbound NIK against the tenant-scoped canonical Patient lineage", () => {
+    expect(source).toContain('from("patients").select("source_identifiers")');
+    expect(source).toContain('identifier?.system==="urn:satucore:source-nik"');
+    expect(source).toContain('identifier?.system==="https://fhir.kemkes.go.id/id/nik"');
+    expect(source).toContain("FHIR Patient NIK does not match the canonical source-NIK lineage");
+    expect(source).toContain("canonicalNikIdentifiers[0].value.trim()!==fhirNikIdentifiers[0].value.trim()");
+  });
+
   it("performs integrity verification before OAuth network request", () => {
     const integrityCheck = source.indexOf("const computedHash=await sha256(stableJson(resource.payload));");
     const oauthFetch = source.indexOf("fetch(tokenUrl");
