@@ -56,7 +56,7 @@ Deno.serve(async (req) => {
   const hasPatientProfile=(values:unknown)=>Array.isArray(values) && values.some(value=>typeof value==="string" && value.split("|")[0]===patientProfileUrl);
   if (!hasPatientProfile(resource.profile_urls) || !hasPatientProfile(resource.payload?.meta?.profile)) return reply({success:false,stage:"profile",error:"FHIR Patient must declare the SATUSEHAT Patient profile in both resource metadata and meta.profile"},409);
   const nationalIdentifierSystems=["https://fhir.kemkes.go.id/id/nik","https://fhir.kemkes.go.id/id/nik-ibu"];
-  const hasOfficialNationalIdentifier=Array.isArray(resource.payload?.identifier) && resource.payload.identifier.some((identifier:any)=>identifier?.use==="official" && nationalIdentifierSystems.includes(identifier?.system) && typeof identifier?.value==="string" && /^\\d{16}$/.test(identifier.value.trim()));
+  const hasOfficialNationalIdentifier=Array.isArray(resource.payload?.identifier) && resource.payload.identifier.some((identifier:any)=>identifier?.use==="official" && nationalIdentifierSystems.includes(identifier?.system) && typeof identifier?.value==="string" && /^[0-9]{16}$/.test(identifier.value.trim()));
   if (!hasOfficialNationalIdentifier) return reply({success:false,stage:"satusehat_identifier",error:"SATUSEHAT Patient creation requires an official 16-digit NIK or NIK-Ibu identifier"},409);
   const actualHash=String(resource.payload_hash??"");
   if (!/^[0-9a-f]{64}$/.test(actualHash)) return reply({success:false,stage:"integrity",error:"Stored FHIR payload hash is invalid"},409);
