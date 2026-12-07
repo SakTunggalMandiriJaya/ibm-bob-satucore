@@ -18,6 +18,7 @@ Source: [SATUSEHAT Patient API catalogue](https://satusehat.kemkes.go.id/platfor
 - Current SATUCORE implementation supports Patient NIK mapping. SATUSEHAT also documents NIK-Ibu for newborns, but that mapping is not implemented in this release and is rejected by the SEND preflight.
 - Patient profile canonical used by the current project: `https://fhir.kemkes.go.id/r4/StructureDefinition/Patient`. The API examples include the unversioned canonical and, in one example, the `|4.0.1` version suffix; the SEND preflight accepts either form.
 - The uploaded MPI REST API v2.1 guide and SSRME v2.0 guide describe separate MPI/medical-record workflows. SATUCORE keeps those separate from the FHIR Patient create request; the returned Patient ID is stored as the IHS number, while MPI and SSRME remain distinct downstream concerns.
+- The uploaded MPI API v2.1 guide (2023) defines its own minimum fields for MPI registration, including gender and birth date in its NIK workflow. Those MPI-specific rules are not silently applied as FHIR Patient profile cardinalities. The current SATUSEHAT Patient StructureDefinition package was identified in the public `id-fhir` Simplifier project, but its full machine-readable profile was not retrieved in this session; therefore this work does not claim full profile conformance.
 
 ## VERIFIED — live Supabase observations (read-only)
 
