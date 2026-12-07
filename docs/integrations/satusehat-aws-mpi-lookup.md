@@ -22,7 +22,10 @@ Responses return through the same path. The browser and Supabase do not call SAT
 Create API Gateway HTTP API route:
 
 - Method/path: `POST /mpi-lookup`
-- Authorization: existing Lambda REQUEST authorizer, same authorization model as the facility-preflight route
+- Authorization: dedicated Lambda REQUEST authorizer, payload format 2.0 with simple responses enabled
+- Authorizer source: `aws/lambda/satusehat-mpi-authorizer/authorizer.py`, handler `authorizer.lambda_handler`
+- Authorizer environment: `SUPABASE_URL`, `SUPABASE_ANON_KEY`; execution role needs outbound access to Supabase Auth and REST APIs
+- Authorizer allows the same MPI roles already enforced by Supabase and the confirmation RPC: `tenant_admin`, `clinic_admin`, `data_manager`, `clinician`, `reviewer`
 - Integration: Lambda handler `mpi_lookup.lambda_handler`
 - Lambda source: `aws/lambda/satusehat-mpi-bridge/`
 - Runtime: Python 3.13 or currently approved runtime
@@ -37,7 +40,7 @@ Required Lambda environment variables:
 
 Required IAM permission: `secretsmanager:GetSecretValue` for only the assertion secret and facility credential secrets referenced by this Lambda. No wildcard secret access.
 
-The API Gateway authorizer must supply `tenant_id`, `user_id` and `role` in `requestContext.authorizer.lambda`. The currently deployed authorizer role allowlist is `tenant_admin`, `clinic_admin`, `data_manager`, `submitter`; the Edge Function now enforces the same set.
+The dedicated MPI authorizer must supply `tenant_id`, `user_id` and `role` in `requestContext.authorizer.lambda`. Do not reuse the existing facility-preflight authorizer without reconciling its narrower role allowlist.
 
 ## Supabase Edge Function configuration
 
