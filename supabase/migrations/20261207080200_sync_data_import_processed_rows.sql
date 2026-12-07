@@ -47,7 +47,7 @@ begin
          where id = old.import_id
            and tenant_id = old.tenant_id;
       end if;
-    elsif tg_op = 'INSERT' or v_old_delta + v_new_delta <> 0 then
+    elsif v_old_delta + v_new_delta <> 0 then
       update public.data_imports
          set processed_rows = greatest(0, processed_rows + v_old_delta + v_new_delta),
              updated_at = now()
