@@ -42,6 +42,15 @@ describe("P1.1 actual FHIR payload integrity", () => {
     expect(source.indexOf("const hasOfficialNationalIdentifier")).toBeLessThan(source.indexOf("fetch(tokenUrl"));
   });
 
+
+  it("verifies the outbound NIK against the tenant-scoped canonical Patient lineage", () => {
+    expect(source).toContain('from("patients").select("source_identifiers")');
+    expect(source).toContain('identifier?.system==="urn:satucore:source-nik"');
+    expect(source).toContain('identifier?.system==="https://fhir.kemkes.go.id/id/nik"');
+    expect(source).toContain("FHIR Patient NIK does not match the canonical source-NIK lineage");
+    expect(source).toContain("canonicalNikIdentifiers[0].value.trim()!==fhirNikIdentifiers[0].value.trim()");
+  });
+
   it("performs integrity verification before OAuth network request", () => {
     const integrityCheck = source.indexOf("const computedHash=await sha256(stableJson(resource.payload));");
     const oauthFetch = source.indexOf("fetch(tokenUrl");
