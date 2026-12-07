@@ -14,7 +14,7 @@ describe("P1.3 Patient submission reconciliation safeguards", () => {
   const source = readFileSync(sourcePath, "utf8");
 
   it("captures confirmed SATUSEHAT Patient response before local persistence", () => {
-    const capture = source.indexOf("confirmedPatientId=responseBody.id");
+    const capture = source.indexOf("confirmedPatientId=returnedPatientId");
     const finishSuccess = source.indexOf('await finish("succeeded"');
     const resourceUpdate = source.indexOf('admin.from("fhir_resources").update');
 
@@ -44,7 +44,7 @@ describe("P1.3 Patient submission reconciliation safeguards", () => {
   });
 
   it("captures confirmed Patient ID before marking the transaction succeeded", () => {
-    const capture = source.indexOf("confirmedPatientId=responseBody.id");
+    const capture = source.indexOf("confirmedPatientId=returnedPatientId");
     const success = source.indexOf('await finish("succeeded"');
 
     expect(capture).toBeGreaterThan(-1);
@@ -67,7 +67,7 @@ describe("P1.3 Patient submission reconciliation safeguards", () => {
   it("handles confirmed creation in outer catch before unknown-network handling", () => {
     const outerCatch = source.lastIndexOf("} catch {");
     const confirmedBranch = source.indexOf("if(confirmedPatientId)", outerCatch);
-    const unknownOutcome = source.indexOf('await finish("retry_pending"', outerCatch);
+    const unknownOutcome = source.indexOf('await finish("reconciliation_required"', outerCatch);
 
     expect(outerCatch).toBeGreaterThan(-1);
     expect(confirmedBranch).toBeGreaterThan(outerCatch);
@@ -76,8 +76,8 @@ describe("P1.3 Patient submission reconciliation safeguards", () => {
   });
 
   it("does not automatically retry when the network outcome is unknown", () => {
-    expect(source).toContain('await finish("retry_pending"');
-    expect(source).toContain("network_outcome_unknown");
+    expect(source).toContain('await finish("reconciliation_required"');
+    expect(source).toContain("network_outcome_unknown");\n    expect(source).toContain("returnedPatientId.length>0");\n    expect(source).toContain('"Content-Type":"application/json",Accept:"application/json"');\n    expect(source).not.toContain('finish("retry_pending"');
     expect(source).toMatch(/Check SATUSEHAT before any retry/i);
   });
 });
