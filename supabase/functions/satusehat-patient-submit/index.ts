@@ -146,9 +146,9 @@ Deno.serve(async (req) => {
     const tokenResponse=await fetch(tokenUrl,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded",Accept:"application/json"},body:new URLSearchParams({client_id:clientId,client_secret:clientSecret}),redirect:"error",signal:AbortSignal.timeout(20000)});
     const tokenBody=await safeJson(tokenResponse);
     if (!tokenResponse.ok || !tokenBody.access_token) {
-      await finish("failed",{response_status:tokenResponse.status,error_code:"oauth_failed",error_message_sanitized:"SATUSEHAT OAuth2 token request failed"});
+      const transactionPersisted=await safeFinish("failed",{response_status:tokenResponse.status,error_code:"oauth_failed",error_message_sanitized:"SATUSEHAT OAuth2 token request failed"});
       const auditPersisted=await recordAudit({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create",entity_type:"integration_transaction",entity_id:tx.id,outcome:"failure",metadata:{environment:"sandbox",stage:"oauth",http_status:tokenResponse.status,fhir_resource_id:resourceId,approval_id:approvalId}});
-      return reply({success:false,stage:"oauth",audit_persisted:auditPersisted,http_status:tokenResponse.status,transaction_id:tx.id,error:"Sandbox OAuth2 failed; no Patient request was sent"},502);
+      return reply({success:false,stage:transactionPersisted?"oauth":"transaction_persistence_failed",transaction_persisted:transactionPersisted,audit_persisted:auditPersisted,http_status:tokenResponse.status,transaction_id:tx.id,error:"Sandbox OAuth2 failed; no Patient request was sent"},502);
     }
     patientRequestStarted=true;
     const response=await fetch(endpoint,{method:"POST",headers:{Authorization:"Bearer "+String(tokenBody.access_token), "Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify(resource.payload),redirect:"error",signal:AbortSignal.timeout(30000)});
@@ -179,22 +179,18 @@ Deno.serve(async (req) => {
       } catch { auditPersisted=false; }
       return reply({success:false,stage:reconciliationPersisted?"reconciliation_required":"reconciliation_persistence_failed",reconciliation_persisted:reconciliationPersisted,audit_persisted:auditPersisted,do_not_retry:true,http_status:response.status,transaction_id:tx.id,response:minimized,error:"SATUSEHAT did not return a valid Patient resource and non-empty id. Do not retry until remote state is checked."},502);
     }
-    await finish("failed",{response_status:response.status,response_body:minimized,error_code:"fhir_create_rejected",error_message_sanitized:"SATUSEHAT rejected the Patient create request"});
-    let auditPersisted=false;
-    try {
-      const {error:auditError}=await admin.from("audit_logs").insert({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create",entity_type:"integration_transaction",entity_id:tx.id,outcome:"failure",metadata:{environment:"sandbox",http_status:response.status,fhir_resource_id:resourceId,approval_id:approvalId}});
-      auditPersisted=!auditError;
-    } catch { auditPersisted=false; }
-    return reply({success:false,stage:"satusehat_response",audit_persisted:auditPersisted,http_status:response.status,transaction_id:tx.id,response:minimized,error:"SATUSEHAT rejected the Patient create request"},502);
+    const transactionPersisted=await safeFinish("failed",{response_status:response.status,response_body:minimized,error_code:"fhir_create_rejected",error_message_sanitized:"SATUSEHAT rejected the Patient create request"});
+    const auditPersisted=await recordAudit({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create",entity_type:"integration_transaction",entity_id:tx.id,outcome:"failure",metadata:{environment:"sandbox",http_status:response.status,fhir_resource_id:resourceId,approval_id:approvalId}});
+    return reply({success:false,stage:transactionPersisted?"satusehat_response":"transaction_persistence_failed",transaction_persisted,audit_persisted,http_status:response.status,transaction_id:tx.id,response:minimized,error:"SATUSEHAT rejected the Patient create request"},502);
   } catch {
     if(confirmedPatientId) {
       await markReconciliation();
       return reply({success:false,stage:"reconciliation_required",satusehat_created:true,http_status:confirmedResponseStatus,transaction_id:tx.id,ihs_number:confirmedPatientId,error:"SATUSEHAT confirmed Patient creation; local persistence requires reconciliation"},500);
     }
     if (!patientRequestStarted) {
-      await finish("failed",{error_code:"oauth_network_error",error_message_sanitized:"Sandbox OAuth2 network request failed; no Patient create request was sent"});
+      const transactionPersisted=await safeFinish("failed",{error_code:"oauth_network_error",error_message_sanitized:"Sandbox OAuth2 network request failed; no Patient create request was sent"});
       const auditPersisted=await recordAudit({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create",entity_type:"integration_transaction",entity_id:tx.id,outcome:"failure",metadata:{environment:"sandbox",stage:"oauth",fhir_resource_id:resourceId,approval_id:approvalId}});
-      return reply({success:false,stage:"oauth",audit_persisted:auditPersisted,transaction_id:tx.id,error:"Sandbox OAuth2 network request failed; no Patient request was sent"},502);
+      return reply({success:false,stage:transactionPersisted?"oauth":"transaction_persistence_failed",transaction_persisted,audit_persisted,transaction_id:tx.id,error:"Sandbox OAuth2 network request failed; no Patient request was sent"},502);
     }
     const reconciliationPersisted=await markUncertainOutcome({error_code:"network_outcome_unknown",error_message_sanitized:"Network outcome unknown after Patient POST; do not retry until SATUSEHAT is checked for the Patient"});
     const auditPersisted=await recordAudit({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create",entity_type:"integration_transaction",entity_id:tx.id,outcome:"pending",metadata:{environment:"sandbox",fhir_resource_id:resourceId,approval_id:approvalId}});
