@@ -26,6 +26,22 @@ describe("P1.1 actual FHIR payload integrity", () => {
     expect(source).toMatch(/if \(computedHash!==actualHash\).*?409\);/);
   });
 
+
+  it("requires the SATUSEHAT Patient profile in metadata and the FHIR payload", () => {
+    expect(source).toContain("const patientProfileUrl=\"https://fhir.kemkes.go.id/r4/StructureDefinition/Patient\"");
+    expect(source).toContain("hasPatientProfile(resource.profile_urls)");
+    expect(source).toContain("hasPatientProfile(resource.payload?.meta?.profile)");
+  });
+
+  it("requires an official 16-digit NIK or NIK-Ibu before any outbound request", () => {
+    expect(source).toContain("https://fhir.kemkes.go.id/id/nik");
+    expect(source).toContain("https://fhir.kemkes.go.id/id/nik-ibu");
+    expect(source).toContain('identifier?.use==="official"');
+    expect(source).toContain('/^[0-9]{16}$/');
+    expect(source).toContain("SATUSEHAT Patient creation requires an official 16-digit NIK or NIK-Ibu identifier");
+    expect(source.indexOf("const hasOfficialNationalIdentifier")).toBeLessThan(source.indexOf("fetch(tokenUrl"));
+  });
+
   it("performs integrity verification before OAuth network request", () => {
     const integrityCheck = source.indexOf("const computedHash=await sha256(stableJson(resource.payload));");
     const oauthFetch = source.indexOf("fetch(tokenUrl");
