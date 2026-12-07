@@ -141,3 +141,33 @@ describe('integration transaction ledger read-only migration', () => {
     expect(sql).not.toMatch(/grant[\s\S]*?service_role/i);
   });
 });
+
+describe('data import processed-row counter migration', () => {
+  const migrationPath = join(
+    process.cwd(),
+    'supabase',
+    'migrations',
+    '20261207080200_sync_data_import_processed_rows.sql'
+  );
+
+  const sql = readFileSync(migrationPath, 'utf8');
+
+  it('maintains the counter when source-row processing status changes', () => {
+    expect(sql).toMatch(/after insert or delete or update of tenant_id, import_id, processing_status/i);
+    expect(sql).toContain("new.processing_status = 'processed'");
+    expect(sql).toContain("old.processing_status = 'processed'");
+  });
+
+  it('scopes counter updates by both import and tenant', () => {
+    expect(sql).toMatch(/where id = new\.import_id\s+and tenant_id = new\.tenant_id/i);
+    expect(sql).toMatch(/where id = old\.import_id\s+and tenant_id = old\.tenant_id/i);
+  });
+
+  it('reconciles previously incorrect counters from persisted import rows', () => {
+    expect(sql).toMatch(/update public\.data_imports di[\s\S]*?count\(\*\)::integer[\s\S]*?ir\.processing_status = 'processed'/i);
+  });
+
+  it('keeps the counter trigger function inaccessible to direct client invocation', () => {
+    expect(sql).toMatch(/revoke all on function private\.sync_data_import_processed_rows\(\) from public, anon, authenticated/i);
+  });
+});
