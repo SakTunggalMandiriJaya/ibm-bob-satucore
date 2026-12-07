@@ -43,17 +43,17 @@ where fr.resource_type='Patient'
     (
       exists (
         select 1
-        from jsonb_array_elements(coalesce(p.source_identifiers,'[]'::jsonb)) si
+        from jsonb_array_elements(case when jsonb_typeof(p.source_identifiers)='array' then p.source_identifiers else '[]'::jsonb end) si
         where si->>'system'='urn:satucore:source-nik'
       )
       and not exists (
         select 1
-        from jsonb_array_elements(coalesce(fr.payload->'identifier','[]'::jsonb)) fi
+        from jsonb_array_elements(case when jsonb_typeof(fr.payload->'identifier')='array' then fr.payload->'identifier' else '[]'::jsonb end) fi
         where fi->>'system'='https://fhir.kemkes.go.id/id/nik'
           and fi->>'use'='official'
           and exists (
             select 1
-            from jsonb_array_elements(coalesce(p.source_identifiers,'[]'::jsonb)) si
+            from jsonb_array_elements(case when jsonb_typeof(p.source_identifiers)='array' then p.source_identifiers else '[]'::jsonb end) si
             where si->>'system'='urn:satucore:source-nik'
               and nullif(btrim(si->>'value'),'')=nullif(btrim(fi->>'value'),'')
           )
@@ -62,12 +62,12 @@ where fr.resource_type='Patient'
     or (
       not exists (
         select 1
-        from jsonb_array_elements(coalesce(p.source_identifiers,'[]'::jsonb)) si
+        from jsonb_array_elements(case when jsonb_typeof(p.source_identifiers)='array' then p.source_identifiers else '[]'::jsonb end) si
         where si->>'system'='urn:satucore:source-nik'
       )
       and exists (
         select 1
-        from jsonb_array_elements(coalesce(fr.payload->'identifier','[]'::jsonb)) fi
+        from jsonb_array_elements(case when jsonb_typeof(fr.payload->'identifier')='array' then fr.payload->'identifier' else '[]'::jsonb end) fi
         where fi->>'system'='https://fhir.kemkes.go.id/id/nik'
       )
     )
