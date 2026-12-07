@@ -57,7 +57,7 @@ begin
   select pi.* into v_existing
   from public.patient_identifiers pi
   where pi.tenant_id = p_tenant_id
-    and pi.system = 'https://fhir.kemkes.go.id/id/ihs-number'
+    and pi.system = 'https://fhir.kemkes.go.id/id/patient-ihs-number'
     and pi.value = p_ihs_number
   for update;
 
@@ -76,7 +76,7 @@ begin
       assigner, is_primary, verification_status
     ) values (
       p_tenant_id, p_patient_id,
-      'https://fhir.kemkes.go.id/id/ihs-number',
+      'https://fhir.kemkes.go.id/id/patient-ihs-number',
       p_ihs_number, 'IHS', 'SATUSEHAT MPI', false, 'verified'
     );
   end if;
@@ -92,7 +92,7 @@ begin
       'event', 'ihs_linked',
       'connection_id', p_connection_id,
       'confirmation_method', 'fresh_mpi_lookup_and_explicit_user_confirmation',
-      'ihs_system', 'https://fhir.kemkes.go.id/id/ihs-number'
+      'ihs_system', 'https://fhir.kemkes.go.id/id/patient-ihs-number'
     )
   );
 
