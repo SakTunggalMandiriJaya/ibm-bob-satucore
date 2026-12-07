@@ -4,6 +4,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 const BASE = "https://api-satusehat-stg.dto.kemkes.go.id";
 const FHIR = `${BASE}/fhir-r4/v1`;
 const NIK_SYSTEM = "https://fhir.kemkes.go.id/id/nik";
+const SOURCE_NIK_SYSTEM = "urn:satucore:source-nik";
+const MPI_IHS_SYSTEM = "https://fhir.kemkes.go.id/id/ihs-number";
 const IHS_SYSTEM = "https://fhir.kemkes.go.id/id/ihs-number";
 const ALLOWED_ROLES = new Set(["tenant_admin", "clinic_admin", "data_manager", "clinician", "reviewer"]);
 const CORS = {
@@ -50,7 +52,7 @@ async function searchPatientByNik(nik: string, token: string) {
     const patient = entry?.resource;
     if (patient?.resourceType !== "Patient" || !Array.isArray(patient.identifier)) continue;
     for (const identifier of patient.identifier) {
-      if (identifier?.system === IHS_SYSTEM && identifier?.use === "official" &&
+      if (identifier?.system === MPI_IHS_SYSTEM && identifier?.use === "official" &&
           typeof identifier.value === "string" && identifier.value.trim()) {
         ihsNumbers.add(identifier.value.trim());
       }
@@ -108,14 +110,17 @@ Deno.serve(async (req: Request) => {
     if (!patient || !patient.active || !patient.organization_id) return reply({ success: false, stage: "patient_scope", error: "Active Patient with a facility Organization was not found." }, 404);
 
     const { data: nikRows, error: nikError } = await admin.from("patient_identifiers")
-      .select("id,value").eq("tenant_id", tenantId).eq("patient_id", patientId).eq("system", NIK_SYSTEM);
+      .select("id,system,value").eq("tenant_id", tenantId).eq("patient_id", patientId).in("system", [NIK_SYSTEM, SOURCE_NIK_SYSTEM]);
     if (nikError) return reply({ success: false, stage: "patient_identifier", error: "Could not load the Patient NIK identifier." }, 500);
-    if (!nikRows || nikRows.length !== 1) {
+    const preferredNikRows = (nikRows ?? []).filter((row: any) => row.system === NIK_SYSTEM);
+    const sourceNikRows = (nikRows ?? []).filter((row: any) => row.system === SOURCE_NIK_SYSTEM);
+    const selectedNikRows = preferredNikRows.length ? preferredNikRows : sourceNikRows;
+    if (selectedNikRows.length !== 1) {
       await audit("nik_identifier_unavailable", "blocked", { reason: nikRows?.length ? "multiple_nik_identifiers" : "nik_identifier_missing" });
       return reply({ success: false, outcome: nikRows?.length ? "manual_review" : "nik_required",
         error: nikRows?.length ? "Multiple NIK identifiers exist; manual review is required." : "A mapped NIK identifier is required." }, 409);
     }
-    const nik = String(nikRows[0].value ?? "").trim();
+    const nik = String(selectedNikRows[0].value ?? "").trim();
     if (!/^\d{16}$/.test(nik)) {
       await audit("nik_format_invalid", "blocked", { reason: "nik_format_invalid" });
       return reply({ success: false, outcome: "invalid_nik", error: "The stored NIK must contain exactly 16 digits." }, 422);
@@ -148,7 +153,7 @@ Deno.serve(async (req: Request) => {
       return reply({ success: false, error: "Sandbox credential references are not configured in Edge Function Secrets." }, 409);
     }
 
-    await audit(action === "lookup" ? "mpi_lookup_started" : "mpi_confirmation_started", "pending", { connection_id: connection.id });
+    await audit(action === "lookup" ? "mpi_lookup_started" : "mpi_confirmation_started", "pending", { connection_id: connection.id, nik_source: selectedNikRows[0].system });
     const token = await getSandboxToken(clientId, clientSecret);
     const result = await searchPatientByNik(nik, token);
 
