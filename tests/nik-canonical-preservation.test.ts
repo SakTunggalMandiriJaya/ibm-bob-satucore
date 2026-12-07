@@ -18,7 +18,7 @@ describe('Canonical NIK preservation', () => {
     { source: 'sex', target: 'gender', confidence: 0.97, approved: true }
   ]
 
-  it('preserves NIK as a separate unverified canonical source identifier', () => {
+  it('preserves NIK in canonical lineage and includes the approved NIK in the SATUSEHAT FHIR identifier', () => {
     const { canonical, fhir, issues } = normalizePatient(row, mappings)
 
     expect(canonical.source_identifiers).toContainEqual({
@@ -26,13 +26,17 @@ describe('Canonical NIK preservation', () => {
       value: '0000000000000008'
     })
     expect(issues.some(issue => issue.code === 'SOURCE_NIK_INVALID_FORMAT')).toBe(false)
-    expect(JSON.stringify(fhir)).not.toContain('0000000000000008')
-    expect(fhir.identifier).toEqual([
+    expect(fhir.identifier).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        use: 'official',
+        system: 'https://fhir.kemkes.go.id/id/nik',
+        value: '0000000000000008'
+      }),
       expect.objectContaining({
         system: 'urn:satucore:source-mrn',
         value: 'MRN-TEST-001'
       })
-    ])
+    ]))
   })
 
   it('does not preserve NIK when its mapping has not been approved', () => {
@@ -41,10 +45,13 @@ describe('Canonical NIK preservation', () => {
         ? { ...mapping, approved: false }
         : mapping
     )
-    const { canonical } = normalizePatient(row, unapproved)
+    const { canonical, fhir } = normalizePatient(row, unapproved)
 
     expect(canonical.source_identifiers).not.toContainEqual(
       expect.objectContaining({ system: 'urn:satucore:source-nik' })
+    )
+    expect(fhir.identifier ?? []).not.toContainEqual(
+      expect.objectContaining({ system: 'https://fhir.kemkes.go.id/id/nik' })
     )
   })
 
