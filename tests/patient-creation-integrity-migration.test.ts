@@ -113,3 +113,31 @@ describe('Patient FHIR NIK consistency migration', () => {
     expect(sql).toMatch(/revoke all on function private\.guard_patient_fhir_nik_identifier\(\) from public, anon, authenticated/i);
   });
 });
+
+describe('integration transaction ledger read-only migration', () => {
+  const migrationPath = join(
+    process.cwd(),
+    'supabase',
+    'migrations',
+    '20261207080100_transaction_ledger_client_read_only.sql'
+  );
+
+  const sql = readFileSync(migrationPath, 'utf8');
+
+  it('removes authenticated client write policies', () => {
+    expect(sql).toMatch(/drop policy if exists role_insert on public\.integration_transactions/i);
+    expect(sql).toMatch(/drop policy if exists role_update on public\.integration_transactions/i);
+    expect(sql).toMatch(/drop policy if exists role_delete on public\.integration_transactions/i);
+  });
+
+  it('revokes client writes and preserves authenticated tenant-scoped reads', () => {
+    expect(sql).toMatch(/revoke all privileges on table public\.integration_transactions[\s\S]*?from anon, authenticated/i);
+    expect(sql).toMatch(/grant select on table public\.integration_transactions to authenticated/i);
+    expect(sql).toMatch(/alter table public\.integration_transactions enable row level security/i);
+  });
+
+  it('does not revoke server-side service-role access', () => {
+    expect(sql).not.toMatch(/revoke[\s\S]*?service_role/i);
+    expect(sql).not.toMatch(/grant[\s\S]*?service_role/i);
+  });
+});
