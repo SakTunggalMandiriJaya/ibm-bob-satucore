@@ -188,8 +188,8 @@ Deno.serve(async (req) => {
       const auditPersisted=await recordAudit({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create",entity_type:"integration_transaction",entity_id:tx.id,outcome:"failure",metadata:{environment:"sandbox",stage:"oauth",fhir_resource_id:resourceId,approval_id:approvalId}});
       return reply({success:false,stage:"oauth",audit_persisted:auditPersisted,transaction_id:tx.id,error:"Sandbox OAuth2 network request failed; no Patient request was sent"},502);
     }
-    await finish("reconciliation_required",{error_code:"network_outcome_unknown",error_message_sanitized:"Network outcome unknown after Patient POST; do not retry until SATUSEHAT is checked for the Patient"});
+    const reconciliationPersisted=await markUncertainOutcome({error_code:"network_outcome_unknown",error_message_sanitized:"Network outcome unknown after Patient POST; do not retry until SATUSEHAT is checked for the Patient"});
     const auditPersisted=await recordAudit({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create",entity_type:"integration_transaction",entity_id:tx.id,outcome:"pending",metadata:{environment:"sandbox",fhir_resource_id:resourceId,approval_id:approvalId}});
-    return reply({success:false,stage:"reconciliation_required",audit_persisted:auditPersisted,transaction_id:tx.id,error:"Submission outcome is unknown. Check SATUSEHAT before any retry."},502);
+    return reply({success:false,stage:reconciliationPersisted?"reconciliation_required":"reconciliation_persistence_failed",reconciliation_persisted:reconciliationPersisted,audit_persisted:auditPersisted,do_not_retry:true,transaction_id:tx.id,error:"Submission outcome is unknown. Check SATUSEHAT before any retry."},502);
   }
 });
