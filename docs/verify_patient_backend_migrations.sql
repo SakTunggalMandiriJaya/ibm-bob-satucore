@@ -29,13 +29,16 @@ where di.processed_rows is distinct from (
     and ir.processing_status='processed'
 );
 
--- 4) Patient FHIR NIK must match canonical source-NIK lineage.
+-- 4) Approved/submitted Patient FHIR must match canonical source-NIK lineage.
+-- Existing draft resources are not rewritten by the migration; regenerate them
+-- through the application before approval. This check protects SEND-eligible rows.
 select count(*) as patient_nik_lineage_mismatches
 from public.fhir_resources fr
 join public.patients p
   on p.id=fr.patient_id
  and p.tenant_id=fr.tenant_id
 where fr.resource_type='Patient'
+  and fr.status in ('approved','submitted')
   and (
     (
       exists (
