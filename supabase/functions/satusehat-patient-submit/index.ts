@@ -165,8 +165,9 @@ Deno.serve(async (req) => {
       const {error:connectionUpdateError}=await admin.from("satusehat_connections").update({connection_status:"tested",last_tested_at:new Date().toISOString(),updated_at:new Date().toISOString()}).eq("id",connection.id).eq("tenant_id",tenantId);
       const {error:auditError}=await admin.from("audit_logs").insert({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create",entity_type:"integration_transaction",entity_id:tx.id,outcome:"success",metadata:{environment:"sandbox",http_status:response.status,fhir_resource_id:resourceId,returned_ihs_number:returnedPatientId,approval_id:approvalId}});
       if(resourceUpdateError || connectionUpdateError || auditError) {
-        await markReconciliation();
-        return reply({success:false,stage:"reconciliation_required",satusehat_created:true,http_status:response.status,transaction_id:tx.id,ihs_number:returnedPatientId,error:"SATUSEHAT returned a Patient id, but local post-submission persistence needs reconciliation"},500);
+        const reconciliationPersisted=await markReconciliation();
+        const reconciliationAuditPersisted=await recordAudit({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create_reconciliation",entity_type:"integration_transaction",entity_id:tx.id,outcome:"pending",metadata:{environment:"sandbox",http_status:response.status,fhir_resource_id:resourceId,returned_ihs_number:returnedPatientId,approval_id:approvalId,reason:"post_submission_local_persistence_failure"}});
+        return reply({success:false,stage:reconciliationPersisted?"reconciliation_required":"reconciliation_persistence_failed",reconciliation_persisted:reconciliationPersisted,audit_persisted:reconciliationAuditPersisted,satusehat_created:true,do_not_retry:true,http_status:response.status,transaction_id:tx.id,ihs_number:returnedPatientId,error:"SATUSEHAT returned a Patient id, but local post-submission persistence needs reconciliation"},500);
       }
       return reply({success:true,stage:"submitted",http_status:response.status,transaction_id:tx.id,ihs_number:returnedPatientId,response:minimized},200);
     }
@@ -184,8 +185,9 @@ Deno.serve(async (req) => {
     return reply({success:false,stage:transactionPersisted?"satusehat_response":"transaction_persistence_failed",transaction_persisted,audit_persisted,http_status:response.status,transaction_id:tx.id,response:minimized,error:"SATUSEHAT rejected the Patient create request"},502);
   } catch {
     if(confirmedPatientId) {
-      await markReconciliation();
-      return reply({success:false,stage:"reconciliation_required",satusehat_created:true,http_status:confirmedResponseStatus,transaction_id:tx.id,ihs_number:confirmedPatientId,error:"SATUSEHAT confirmed Patient creation; local persistence requires reconciliation"},500);
+      const reconciliationPersisted=await markReconciliation();
+      const reconciliationAuditPersisted=await recordAudit({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create_reconciliation",entity_type:"integration_transaction",entity_id:tx.id,outcome:"pending",metadata:{environment:"sandbox",http_status:confirmedResponseStatus,fhir_resource_id:resourceId,returned_ihs_number:confirmedPatientId,approval_id:approvalId,reason:"post_submission_exception"}});
+      return reply({success:false,stage:reconciliationPersisted?"reconciliation_required":"reconciliation_persistence_failed",reconciliation_persisted:reconciliationPersisted,audit_persisted:reconciliationAuditPersisted,satusehat_created:true,do_not_retry:true,http_status:confirmedResponseStatus,transaction_id:tx.id,ihs_number:confirmedPatientId,error:"SATUSEHAT confirmed Patient creation; local persistence requires reconciliation"},500);
     }
     if (!patientRequestStarted) {
       const transactionPersisted=await safeFinish("failed",{error_code:"oauth_network_error",error_message_sanitized:"Sandbox OAuth2 network request failed; no Patient create request was sent"});
