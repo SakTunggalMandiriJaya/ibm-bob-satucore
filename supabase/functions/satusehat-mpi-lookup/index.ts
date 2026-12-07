@@ -19,18 +19,48 @@ const reply = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { ...CORS, "Cache-Control": "no-store", Pragma: "no-cache" } });
 const isUuid = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
 
-async function getSandboxToken(clientId: string, clientSecret: string) {
+class DiagnosticError extends Error { constructor(readonly category: string, readonly providerHttpStatus?: number) { super(category); } }
+
+async function getSandboxToken(clientId: string, clientSecret: string, diagnosticId: string) {
+  const formBody = new URLSearchParams({ client_id: clientId, client_secret: clientSecret }).toString();
+  const requestHeaders = {
+    "Content-Type": "application/x-www-form-urlencoded",
+    Accept: "application/json"
+  };
+  console.info(JSON.stringify({
+    event: "satusehat_oauth_request_diagnostic",
+    diagnostic_id: diagnosticId,
+    method: "POST",
+    host: "api-satusehat-stg.dto.kemkes.go.id",
+    path: "/oauth2/v1/accesstoken",
+    content_type: requestHeaders["Content-Type"],
+    accept: requestHeaders.Accept,
+    explicit_user_agent_set: false,
+    client_id_contains_tilde: clientId.includes("~"),
+    client_id_contains_asterisk: clientId.includes("*"),
+    client_secret_contains_tilde: clientSecret.includes("~"),
+    client_secret_contains_asterisk: clientSecret.includes("*"),
+    client_id_length: clientId.length,
+    client_secret_length: clientSecret.length,
+    encoded_body_bytes: new TextEncoder().encode(formBody).length
+  }));
   const response = await fetch(`${BASE}/oauth2/v1/accesstoken?grant_type=client_credentials`, {
     method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-    body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret }),
+    headers: requestHeaders,
+    body: formBody,
     redirect: "error",
     signal: AbortSignal.timeout(20000)
   });
+  console.info(JSON.stringify({
+    event: "satusehat_oauth_response_diagnostic",
+    diagnostic_id: diagnosticId,
+    http_status: response.status,
+    content_type: response.headers.get("content-type"),
+    ok: response.ok
+  }));
   const body = await response.json().catch(() => ({}));
-  if (!response.ok || typeof body.access_token !== "string") {
-    throw new Error(`Sandbox OAuth2 failed (HTTP ${response.status}).`);
-  }
+  if (!response.ok) throw new DiagnosticError("oauth_http_error", response.status);
+  if (typeof body.access_token !== "string") throw new DiagnosticError("oauth_invalid_response", response.status);
   return body.access_token as string;
 }
 
@@ -43,10 +73,8 @@ async function searchPatientByNik(nik: string, token: string) {
     signal: AbortSignal.timeout(20000)
   });
   const body = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(`Sandbox Patient search failed (HTTP ${response.status}).`);
-  if (!body || body.resourceType !== "Bundle" || !Array.isArray(body.entry)) {
-    throw new Error("Sandbox returned an unexpected Patient search response.");
-  }
+  if (!response.ok) throw new DiagnosticError("mpi_http_error", response.status);
+  if (!body || body.resourceType !== "Bundle" || !Array.isArray(body.entry)) throw new DiagnosticError("mpi_invalid_response", response.status);
   const ihsNumbers = new Set<string>();
   for (const entry of body.entry) {
     const patient = entry?.resource;
@@ -103,12 +131,15 @@ Deno.serve(async (req: Request) => {
     if (error) throw new Error("Audit persistence failed.");
   };
 
+  let diagnosticStage = "patient_scope";
+  const diagnosticId = crypto.randomUUID();
   try {
     const { data: patient, error: patientError } = await admin.from("patients")
       .select("id,tenant_id,organization_id,active").eq("id", patientId).eq("tenant_id", tenantId).maybeSingle();
     if (patientError) return reply({ success: false, stage: "patient_scope", error: "Could not load the tenant Patient." }, 500);
     if (!patient || !patient.active || !patient.organization_id) return reply({ success: false, stage: "patient_scope", error: "Active Patient with a facility Organization was not found." }, 404);
 
+    diagnosticStage = "patient_identifier";
     const { data: nikRows, error: nikError } = await admin.from("patient_identifiers")
       .select("id,system,value").eq("tenant_id", tenantId).eq("patient_id", patientId).in("system", [NIK_SYSTEM, SOURCE_NIK_SYSTEM]);
     if (nikError) return reply({ success: false, stage: "patient_identifier", error: "Could not load the Patient NIK identifier." }, 500);
@@ -126,6 +157,7 @@ Deno.serve(async (req: Request) => {
       return reply({ success: false, outcome: "invalid_nik", error: "The stored NIK must contain exactly 16 digits." }, 422);
     }
 
+    diagnosticStage = "sandbox_connection";
     const { data: connections, error: connectionError } = await admin.from("satusehat_connections")
       .select("id,organization_id,client_id_reference,client_secret_reference,connection_status,environment")
       .eq("tenant_id", tenantId).eq("organization_id", patient.organization_id).eq("environment", "sandbox");
@@ -139,6 +171,7 @@ Deno.serve(async (req: Request) => {
       await audit("sandbox_connection_not_tested", "blocked", { connection_id: connection.id });
       return reply({ success: false, error: "Sandbox connection must pass facility preflight before MPI lookup." }, 409);
     }
+    diagnosticStage = "facility_configuration";
     const { data: organization, error: orgError } = await admin.from("organizations")
       .select("id,tenant_id,satusehat_organization_id,active").eq("id", patient.organization_id)
       .eq("tenant_id", tenantId).maybeSingle();
@@ -146,6 +179,7 @@ Deno.serve(async (req: Request) => {
       await audit("facility_not_configured", "blocked", { connection_id: connection.id });
       return reply({ success: false, error: "Active facility Organization with SATUSEHAT Organization ID is required." }, 409);
     }
+    diagnosticStage = "credential_resolution";
     const clientId = connection.client_id_reference ? Deno.env.get(connection.client_id_reference) : undefined;
     const clientSecret = connection.client_secret_reference ? Deno.env.get(connection.client_secret_reference) : undefined;
     if (!clientId || !clientSecret) {
@@ -153,8 +187,11 @@ Deno.serve(async (req: Request) => {
       return reply({ success: false, error: "Sandbox credential references are not configured in Edge Function Secrets." }, 409);
     }
 
+    diagnosticStage = "audit_start";
     await audit(action === "lookup" ? "mpi_lookup_started" : "mpi_confirmation_started", "pending", { connection_id: connection.id, nik_source: selectedNikRows[0].system });
-    const token = await getSandboxToken(clientId, clientSecret);
+    diagnosticStage = "oauth";
+    const token = await getSandboxToken(clientId, clientSecret, diagnosticId);
+    diagnosticStage = "mpi_search";
     const result = await searchPatientByNik(nik, token);
 
     if (action === "lookup") {
@@ -177,6 +214,7 @@ Deno.serve(async (req: Request) => {
       return reply({ success: false, stage: "confirmation", error: "The selected IHS is not the unique current MPI result. Run lookup again and review the result." }, 409);
     }
 
+    diagnosticStage = "ihs_confirmation";
     const { data: linked, error: linkError } = await admin.rpc("confirm_satusehat_patient_ihs", {
       p_tenant_id: tenantId, p_patient_id: patientId, p_organization_id: patient.organization_id,
       p_connection_id: connection.id, p_ihs_number: selectedIhs, p_actor_user_id: auth.user.id
@@ -187,8 +225,10 @@ Deno.serve(async (req: Request) => {
     }
     return reply({ success: true, action, outcome: "linked", patient_id: patientId, ihs_number: selectedIhs, verification_status: "verified" });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Sandbox MPI operation failed.";
-    try { await audit("sandbox_mpi_failed", "failure", { reason: message.includes("Audit persistence failed") ? "audit_persistence_failed" : "provider_or_database_error" }); } catch { /* no unsafe fallback logging */ }
-    return reply({ success: false, stage: "sandbox_mpi", error: message.includes("Audit persistence failed") ? message : "Sandbox MPI operation failed. Check the sanitized function diagnostics." }, 502);
+    const category = error instanceof DiagnosticError ? error.category : (error instanceof Error && error.message === "Audit persistence failed." ? "audit_persistence_failed" : "provider_or_database_error");
+    const providerHttpStatus = error instanceof DiagnosticError ? error.providerHttpStatus : undefined;
+    console.error(JSON.stringify({ event: "satusehat_mpi_failure", diagnostic_id: diagnosticId, stage: diagnosticStage, category, ...(providerHttpStatus ? { provider_http_status: providerHttpStatus } : {}) }));
+    try { await audit("sandbox_mpi_failed", "failure", { reason: category, diagnostic_id: diagnosticId, stage: diagnosticStage, ...(providerHttpStatus ? { provider_http_status: providerHttpStatus } : {}) }); } catch { /* sanitized fallback only */ }
+    return reply({ success: false, stage: diagnosticStage, category, diagnostic_id: diagnosticId, error: "Sandbox MPI operation failed. Use the diagnostic ID to correlate sanitized server logs." }, 502);
   }
 });
