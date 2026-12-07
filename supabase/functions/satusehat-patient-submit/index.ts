@@ -97,6 +97,14 @@ Deno.serve(async (req) => {
     const {error}=await admin.from("integration_transactions").update({...extra,transaction_status:status,responded_at:new Date().toISOString()}).eq("id",tx.id).eq("tenant_id",tenantId);
     if(error) throw new Error("transaction_persistence_failed");
   };
+  const recordAudit=async(entry:Record<string,unknown>)=>{
+    try {
+      const {error}=await admin.from("audit_logs").insert(entry);
+      return !error;
+    } catch {
+      return false;
+    }
+  };
   let patientRequestStarted=false;
   let confirmedPatientId:string|null=null;
   let confirmedResponseStatus:number|null=null;
@@ -123,7 +131,8 @@ Deno.serve(async (req) => {
     const tokenBody=await safeJson(tokenResponse);
     if (!tokenResponse.ok || !tokenBody.access_token) {
       await finish("failed",{response_status:tokenResponse.status,error_code:"oauth_failed",error_message_sanitized:"SATUSEHAT OAuth2 token request failed"});
-      return reply({success:false,stage:"oauth",http_status:tokenResponse.status,transaction_id:tx.id,error:"Sandbox OAuth2 failed; no Patient request was sent"},502);
+      const auditPersisted=await recordAudit({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create",entity_type:"integration_transaction",entity_id:tx.id,outcome:"failure",metadata:{environment:"sandbox",stage:"oauth",http_status:tokenResponse.status,fhir_resource_id:resourceId,approval_id:approvalId}});
+      return reply({success:false,stage:"oauth",audit_persisted:auditPersisted,http_status:tokenResponse.status,transaction_id:tx.id,error:"Sandbox OAuth2 failed; no Patient request was sent"},502);
     }
     patientRequestStarted=true;
     const response=await fetch(endpoint,{method:"POST",headers:{Authorization:"Bearer "+String(tokenBody.access_token), "Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify(resource.payload),redirect:"error",signal:AbortSignal.timeout(30000)});
@@ -168,11 +177,11 @@ Deno.serve(async (req) => {
     }
     if (!patientRequestStarted) {
       await finish("failed",{error_code:"oauth_network_error",error_message_sanitized:"Sandbox OAuth2 network request failed; no Patient create request was sent"});
-      await admin.from("audit_logs").insert({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create",entity_type:"integration_transaction",entity_id:tx.id,outcome:"failure",metadata:{environment:"sandbox",stage:"oauth",fhir_resource_id:resourceId,approval_id:approvalId}});
-      return reply({success:false,stage:"oauth",transaction_id:tx.id,error:"Sandbox OAuth2 network request failed; no Patient request was sent"},502);
+      const auditPersisted=await recordAudit({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create",entity_type:"integration_transaction",entity_id:tx.id,outcome:"failure",metadata:{environment:"sandbox",stage:"oauth",fhir_resource_id:resourceId,approval_id:approvalId}});
+      return reply({success:false,stage:"oauth",audit_persisted:auditPersisted,transaction_id:tx.id,error:"Sandbox OAuth2 network request failed; no Patient request was sent"},502);
     }
     await finish("reconciliation_required",{error_code:"network_outcome_unknown",error_message_sanitized:"Network outcome unknown after Patient POST; do not retry until SATUSEHAT is checked for the Patient"});
-    await admin.from("audit_logs").insert({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create",entity_type:"integration_transaction",entity_id:tx.id,outcome:"pending",metadata:{environment:"sandbox",fhir_resource_id:resourceId,approval_id:approvalId}});
-    return reply({success:false,stage:"reconciliation_required",transaction_id:tx.id,error:"Submission outcome is unknown. Check SATUSEHAT before any retry."},502);
+    const auditPersisted=await recordAudit({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create",entity_type:"integration_transaction",entity_id:tx.id,outcome:"pending",metadata:{environment:"sandbox",fhir_resource_id:resourceId,approval_id:approvalId}});
+    return reply({success:false,stage:"reconciliation_required",audit_persisted:auditPersisted,transaction_id:tx.id,error:"Submission outcome is unknown. Check SATUSEHAT before any retry."},502);
   }
 });
