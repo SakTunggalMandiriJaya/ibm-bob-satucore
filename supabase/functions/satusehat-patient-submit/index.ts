@@ -163,13 +163,13 @@ Deno.serve(async (req) => {
       return reply({success:true,stage:"submitted",http_status:response.status,transaction_id:tx.id,ihs_number:returnedPatientId,response:minimized},200);
     }
     if ((response.status>=200 && response.status<300) || response.status>=500) {
-      await finish("reconciliation_required",{response_status:response.status,response_body:minimized,error_code:"remote_outcome_uncertain",error_message_sanitized:"SATUSEHAT returned an indeterminate Patient create response; verify remote state before any retry"});
+      const reconciliationPersisted=await markUncertainOutcome({response_status:response.status,response_body:minimized,error_code:"remote_outcome_uncertain",error_message_sanitized:"SATUSEHAT returned an indeterminate Patient create response; verify remote state before any retry"});
       let auditPersisted=false;
       try {
         const {error:auditError}=await admin.from("audit_logs").insert({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create",entity_type:"integration_transaction",entity_id:tx.id,outcome:"pending",metadata:{environment:"sandbox",http_status:response.status,fhir_resource_id:resourceId,approval_id:approvalId,reason:"remote_outcome_uncertain"}});
         auditPersisted=!auditError;
       } catch { auditPersisted=false; }
-      return reply({success:false,stage:"reconciliation_required",reconciliation_persisted:true,audit_persisted:auditPersisted,http_status:response.status,transaction_id:tx.id,response:minimized,error:"SATUSEHAT did not return a valid Patient resource and non-empty id. Do not retry until remote state is checked."},502);
+      return reply({success:false,stage:reconciliationPersisted?"reconciliation_required":"reconciliation_persistence_failed",reconciliation_persisted:reconciliationPersisted,audit_persisted:auditPersisted,do_not_retry:true,http_status:response.status,transaction_id:tx.id,response:minimized,error:"SATUSEHAT did not return a valid Patient resource and non-empty id. Do not retry until remote state is checked."},502);
     }
     await finish("failed",{response_status:response.status,response_body:minimized,error_code:"fhir_create_rejected",error_message_sanitized:"SATUSEHAT rejected the Patient create request"});
     let auditPersisted=false;
