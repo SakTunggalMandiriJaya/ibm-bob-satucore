@@ -52,6 +52,9 @@ Deno.serve(async (req) => {
   const {data:resource,error:resourceErr}=await admin.from("fhir_resources").select("id,tenant_id,patient_id,resource_type,resource_id,fhir_version,profile_urls,payload,payload_hash,status").eq("id",resourceId).eq("tenant_id",tenantId).maybeSingle();
   if (resourceErr || !resource) return reply({success:false,stage:"resource",error:"FHIR resource not found in this tenant"},404);
   if (resource.resource_type!=="Patient" || resource.payload?.resourceType!=="Patient" || resource.fhir_version!=="4.0.1" || resource.status!=="approved") return reply({success:false,stage:"resource",error:"Only FHIR R4 Patient resources can be submitted by this endpoint"},409);
+  const patientProfileUrl="https://fhir.kemkes.go.id/r4/StructureDefinition/Patient";
+  const hasPatientProfile=(values:unknown)=>Array.isArray(values) && values.some(value=>typeof value==="string" && value.split("|")[0]===patientProfileUrl);
+  if (!hasPatientProfile(resource.profile_urls) || !hasPatientProfile(resource.payload?.meta?.profile)) return reply({success:false,stage:"profile",error:"FHIR Patient must declare the SATUSEHAT Patient profile in both resource metadata and meta.profile"},409);
   const actualHash=String(resource.payload_hash??"");
   if (!/^[0-9a-f]{64}$/.test(actualHash)) return reply({success:false,stage:"integrity",error:"Stored FHIR payload hash is invalid"},409);
   const computedHash=await sha256(stableJson(resource.payload));
