@@ -5,7 +5,7 @@ const NIK_SYSTEM = "https://fhir.kemkes.go.id/id/nik";
 const SOURCE_NIK_SYSTEM = "urn:satucore:source-nik";
 const MPI_IHS_SYSTEM = "https://fhir.kemkes.go.id/id/ihs-number";
 const IHS_SYSTEM = "https://fhir.kemkes.go.id/id/ihs-number";
-const ALLOWED_ROLES = new Set(["tenant_admin", "clinic_admin", "data_manager", "submitter"]);
+const ALLOWED_ROLES = new Set(["tenant_admin", "clinic_admin", "data_manager", "clinician", "reviewer"]);
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
