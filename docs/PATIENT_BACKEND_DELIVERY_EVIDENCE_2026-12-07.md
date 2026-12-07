@@ -59,6 +59,7 @@ Source: [SATUSEHAT Patient API catalogue](https://satusehat.kemkes.go.id/platfor
 - The three migrations have not been applied.
 - The live `satusehat-patient-submit` Edge Function remains deployed at v13; the review-branch changes have not been deployed.
 - No Patient submission approval exists.
+- The current frontend `src/App.tsx` keeps Approval and Send & monitor disabled; it reads `integration_transactions` and invokes the connectivity test, but does not invoke `satusehat-patient-submit` or create a submission approval. This PR is backend/FHIR-generation work only; the SEND UI wiring remains separate.
 - A second active reviewer must be added to the demo tenant to satisfy maker-checker approval.
 - The selected row 3 still needs to be processed in the updated application, saved, validated, and persisted as a new canonical Patient/FHIR draft.
 - The exact payload must be approved by a different authorized user before SEND.
