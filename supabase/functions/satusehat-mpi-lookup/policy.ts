@@ -1,5 +1,5 @@
 export const NIK_SYSTEM = "https://fhir.kemkes.go.id/id/nik";
-export const IHS_SYSTEM = "https://fhir.kemkes.go.id/id/ihs-number";
+export const MPI_IHS_SYSTEM = "https://fhir.kemkes.go.id/id/ihs-number";
 
 export function isValidNik(value: unknown): value is string {
   return typeof value === "string" && /^[0-9]{16}$/.test(value);
@@ -12,7 +12,7 @@ export function extractIhsNumbers(bundle: any): string[] {
     const patient = entry?.resource;
     if (patient?.resourceType !== "Patient" || !Array.isArray(patient.identifier)) continue;
     for (const item of patient.identifier) {
-      if (item?.system === IHS_SYSTEM && item?.use === "official" &&
+      if (item?.system === MPI_IHS_SYSTEM && item?.use === "official" &&
           typeof item?.value === "string" && item.value.trim()) values.add(item.value.trim());
     }
   }
