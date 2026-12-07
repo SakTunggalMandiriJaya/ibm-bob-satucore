@@ -14,9 +14,10 @@ Source: [SATUSEHAT Patient API catalogue](https://satusehat.kemkes.go.id/platfor
 
 - Patient POST uses `application/json`.
 - The Patient create examples use the official NIK identifier system `https://fhir.kemkes.go.id/id/nik`; a separate NIK-Ibu example exists.
-- A successful response returns a Patient resource with an `id`; the integration must persist the returned identifier.
-- Current SATUCORE implementation supports Patient NIK mapping. NIK-Ibu mapping is not implemented in this release and is rejected by the SEND preflight.
-- Patient profile canonical used by the current project: `https://fhir.kemkes.go.id/r4/StructureDefinition/Patient`.
+- A successful POST response returns a Patient resource with an `id`; the catalogue's Patient table labels the corresponding value as the Nomor IHS. The integration must persist this returned value as the IHS number.
+- Current SATUCORE implementation supports Patient NIK mapping. SATUSEHAT also documents NIK-Ibu for newborns, but that mapping is not implemented in this release and is rejected by the SEND preflight.
+- Patient profile canonical used by the current project: `https://fhir.kemkes.go.id/r4/StructureDefinition/Patient`. The API examples include the unversioned canonical and, in one example, the `|4.0.1` version suffix; the SEND preflight accepts either form.
+- The uploaded MPI REST API v2.1 guide and SSRME v2.0 guide describe separate MPI/medical-record workflows. SATUCORE keeps those separate from the FHIR Patient create request; the returned Patient ID is stored as the IHS number, while MPI and SSRME remain distinct downstream concerns.
 
 ## VERIFIED — live Supabase observations (read-only)
 
