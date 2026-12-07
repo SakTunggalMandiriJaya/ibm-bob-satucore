@@ -13,6 +13,24 @@ describe("P1.3 Patient submission reconciliation safeguards", () => {
 
   const source = readFileSync(sourcePath, "utf8");
 
+  it("uses SATUSEHAT Patient JSON media type and rejects an empty returned id", () => {
+    expect(source).toContain('"Content-Type":"application/json",Accept:"application/json"');
+    expect(source).toContain('typeof responseBody?.id==="string" ? responseBody.id.trim() : ""');
+    expect(source).toContain("returnedPatientId.length>0");
+  });
+
+  it("routes indeterminate 2xx and 5xx Patient POST responses to reconciliation", () => {
+    expect(source).toContain('(response.status>=200 && response.status<300) || response.status>=500');
+    expect(source).toContain('finish("reconciliation_required"');
+    expect(source).toContain("remote_outcome_uncertain");
+  });
+
+  it("records whether audit persistence succeeded for OAuth and network failures", () => {
+    expect(source).toContain("const recordAudit=async");
+    expect(source).toContain('stage:"oauth",audit_persisted:auditPersisted');
+    expect(source).toContain('stage:"reconciliation_required",audit_persisted:auditPersisted');
+  });
+
   it("captures confirmed SATUSEHAT Patient response before local persistence", () => {
     const capture = source.indexOf("confirmedPatientId=returnedPatientId");
     const finishSuccess = source.indexOf('await finish("succeeded"');
