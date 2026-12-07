@@ -21,14 +21,27 @@ describe("P1.3 Patient submission reconciliation safeguards", () => {
 
   it("routes indeterminate 2xx and 5xx Patient POST responses to reconciliation", () => {
     expect(source).toContain('(response.status>=200 && response.status<300) || response.status>=500');
-    expect(source).toContain('finish("reconciliation_required"');
+    expect(source).toContain('transaction_status:"reconciliation_required"');\n    expect(source).toContain("markUncertainOutcome");
     expect(source).toContain("remote_outcome_uncertain");
   });
 
   it("records whether audit persistence succeeded for OAuth and network failures", () => {
     expect(source).toContain("const recordAudit=async");
-    expect(source).toContain('stage:"oauth",audit_persisted:auditPersisted');
+    expect(source).toContain("audit_persisted");\n    expect(source).toContain("safeFinish");
     expect(source).toContain('stage:"reconciliation_required",audit_persisted:auditPersisted');
+  });
+
+  it("reports transaction persistence failures instead of throwing from failure branches", () => {
+    expect(source).toContain("const safeFinish=async");
+    expect(source).toContain('stage:transactionPersisted?"oauth":"transaction_persistence_failed"');
+    expect(source).toContain('stage:transactionPersisted?"satusehat_response":"transaction_persistence_failed"');
+  });
+
+  it("reports when reconciliation status could not be persisted", () => {
+    expect(source).toContain("const markUncertainOutcome=async");
+    expect(source).toContain('stage:reconciliationPersisted?"reconciliation_required":"reconciliation_persistence_failed"');
+    expect(source).toContain("reconciliation_persisted:reconciliationPersisted");
+    expect(source).toContain("do_not_retry:true");
   });
 
   it("captures confirmed SATUSEHAT Patient response before local persistence", () => {
@@ -85,7 +98,7 @@ describe("P1.3 Patient submission reconciliation safeguards", () => {
   it("handles confirmed creation in outer catch before unknown-network handling", () => {
     const outerCatch = source.lastIndexOf("} catch {");
     const confirmedBranch = source.indexOf("if(confirmedPatientId)", outerCatch);
-    const unknownOutcome = source.indexOf('await finish("reconciliation_required"', outerCatch);
+    const unknownOutcome = source.indexOf("markUncertainOutcome", outerCatch);
 
     expect(outerCatch).toBeGreaterThan(-1);
     expect(confirmedBranch).toBeGreaterThan(outerCatch);
@@ -94,7 +107,7 @@ describe("P1.3 Patient submission reconciliation safeguards", () => {
   });
 
   it("does not automatically retry when the network outcome is unknown", () => {
-    expect(source).toContain('await finish("reconciliation_required"');
+    expect(source).toContain("markUncertainOutcome");
     expect(source).toContain("network_outcome_unknown");
     expect(source).toContain("returnedPatientId.length>0");
     expect(source).toContain('"Content-Type":"application/json",Accept:"application/json"');
