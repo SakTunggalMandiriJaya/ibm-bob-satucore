@@ -97,6 +97,14 @@ Deno.serve(async (req) => {
     const {error}=await admin.from("integration_transactions").update({...extra,transaction_status:status,responded_at:new Date().toISOString()}).eq("id",tx.id).eq("tenant_id",tenantId);
     if(error) throw new Error("transaction_persistence_failed");
   };
+  const safeFinish=async(status:string,extra:Record<string,unknown>)=>{
+    try {
+      await finish(status,extra);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const markUncertainOutcome=async(extra:Record<string,unknown>)=>{
     try {
       const {error}=await admin.from("integration_transactions").update({...extra,transaction_status:"reconciliation_required",responded_at:new Date().toISOString()}).eq("id",tx.id).eq("tenant_id",tenantId);
