@@ -128,7 +128,8 @@ Deno.serve(async (req) => {
     patientRequestStarted=true;
     const response=await fetch(endpoint,{method:"POST",headers:{Authorization:"Bearer "+String(tokenBody.access_token), "Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify(resource.payload),redirect:"error",signal:AbortSignal.timeout(30000)});
     const responseBody=await safeJson(response);
-    const returnedPatientId=typeof responseBody?.id==="string" ? responseBody.id.trim() : "";\n    const isFhirSuccess=response.ok && responseBody?.resourceType==="Patient" && returnedPatientId.length>0;
+    const returnedPatientId=typeof responseBody?.id==="string" ? responseBody.id.trim() : "";
+    const isFhirSuccess=response.ok && responseBody?.resourceType==="Patient" && returnedPatientId.length>0;
     const minimized={resourceType:responseBody?.resourceType??null,id:responseBody?.id??null,issue:Array.isArray(responseBody?.issue)?responseBody.issue.slice(0,10).map((x:any)=>({severity:x?.severity??null,code:x?.code??null})):undefined,meta:responseBody?.meta??undefined};
     if (isFhirSuccess) {
       confirmedPatientId=returnedPatientId;
