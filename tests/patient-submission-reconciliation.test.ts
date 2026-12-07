@@ -53,8 +53,7 @@ describe("P1.3 Patient submission reconciliation safeguards", () => {
 
   it("reconciliation helper safely returns false on recovery-write failure", () => {
     const helperStart = source.indexOf("const markReconciliation=async()=>");
-    const helperEnd = source.indexOf("
-  try {", helperStart);
+    const helperEnd = source.indexOf("\n  try {", helperStart);
     const helper = source.slice(helperStart, helperEnd);
 
     expect(helper).toContain("return false;");
