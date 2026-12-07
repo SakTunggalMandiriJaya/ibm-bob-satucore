@@ -1,8 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BASE = "https://api-satusehat-stg.dto.kemkes.go.id";
-const FHIR = `${BASE}/fhir-r4/v1`;
 const NIK_SYSTEM = "https://fhir.kemkes.go.id/id/nik";
 const SOURCE_NIK_SYSTEM = "urn:satucore:source-nik";
 const MPI_IHS_SYSTEM = "https://fhir.kemkes.go.id/id/ihs-number";
@@ -21,72 +19,70 @@ const isUuid = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][
 
 class DiagnosticError extends Error { constructor(readonly category: string, readonly providerHttpStatus?: number) { super(category); } }
 
-async function getSandboxToken(clientId: string, clientSecret: string, diagnosticId: string) {
-  const formBody = new URLSearchParams({ client_id: clientId, client_secret: clientSecret }).toString();
-  const requestHeaders = {
-    "Content-Type": "application/x-www-form-urlencoded",
-    Accept: "application/json"
-  };
-  console.info(JSON.stringify({
-    event: "satusehat_oauth_request_diagnostic",
-    diagnostic_id: diagnosticId,
-    method: "POST",
-    host: "api-satusehat-stg.dto.kemkes.go.id",
-    path: "/oauth2/v1/accesstoken",
-    content_type: requestHeaders["Content-Type"],
-    accept: requestHeaders.Accept,
-    explicit_user_agent_set: false,
-    client_id_contains_tilde: clientId.includes("~"),
-    client_id_contains_asterisk: clientId.includes("*"),
-    client_secret_contains_tilde: clientSecret.includes("~"),
-    client_secret_contains_asterisk: clientSecret.includes("*"),
-    client_id_length: clientId.length,
-    client_secret_length: clientSecret.length,
-    encoded_body_bytes: new TextEncoder().encode(formBody).length
-  }));
-  const response = await fetch(`${BASE}/oauth2/v1/accesstoken?grant_type=client_credentials`, {
-    method: "POST",
-    headers: requestHeaders,
-    body: formBody,
-    redirect: "error",
-    signal: AbortSignal.timeout(20000)
-  });
-  console.info(JSON.stringify({
-    event: "satusehat_oauth_response_diagnostic",
-    diagnostic_id: diagnosticId,
-    http_status: response.status,
-    content_type: response.headers.get("content-type"),
-    ok: response.ok
-  }));
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new DiagnosticError("oauth_http_error", response.status);
-  if (typeof body.access_token !== "string") throw new DiagnosticError("oauth_invalid_response", response.status);
-  return body.access_token as string;
+async function sha256(value: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
-
-async function searchPatientByNik(nik: string, token: string) {
-  const query = new URLSearchParams({ identifier: `${NIK_SYSTEM}|${nik}` });
-  const response = await fetch(`${FHIR}/Patient?${query.toString()}`, {
-    method: "GET",
-    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-    redirect: "error",
-    signal: AbortSignal.timeout(20000)
-  });
-  const body = await response.json().catch(() => null);
-  if (!response.ok) throw new DiagnosticError("mpi_http_error", response.status);
-  if (!body || body.resourceType !== "Bundle" || !Array.isArray(body.entry)) throw new DiagnosticError("mpi_invalid_response", response.status);
-  const ihsNumbers = new Set<string>();
-  for (const entry of body.entry) {
-    const patient = entry?.resource;
-    if (patient?.resourceType !== "Patient" || !Array.isArray(patient.identifier)) continue;
-    for (const identifier of patient.identifier) {
-      if (identifier?.system === MPI_IHS_SYSTEM && identifier?.use === "official" &&
-          typeof identifier.value === "string" && identifier.value.trim()) {
-        ihsNumbers.add(identifier.value.trim());
-      }
-    }
+function b64url(bytes: Uint8Array) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+}
+async function signBridgeAssertion(claims: Record<string, string | number>) {
+  const secret = Deno.env.get("SATUSEHAT_BRIDGE_ASSERTION_SECRET") ?? "";
+  if (new TextEncoder().encode(secret).length < 32) throw new DiagnosticError("bridge_assertion_configuration");
+  const header = b64url(new TextEncoder().encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
+  const payload = b64url(new TextEncoder().encode(JSON.stringify(claims)));
+  const input = header + "." + payload;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(input)));
+  return input + "." + b64url(signature);
+}
+async function callAwsMpiLookup(args: {
+  authorization: string; tenantId: string; userId: string; role: string;
+  organizationId: string; satusehatOrganizationId: string;
+  patientId: string; nik: string; clientId: string; clientSecret: string;
+}) {
+  const bridgeUrl = Deno.env.get("SATUSEHAT_AWS_MPI_LOOKUP_URL") ?? "";
+  let parsed: URL;
+  try { parsed = new URL(bridgeUrl); } catch { throw new DiagnosticError("aws_bridge_configuration"); }
+  if (parsed.protocol !== "https:" ||
+      parsed.hostname !== "vpwt4mhknc.execute-api.ap-southeast-3.amazonaws.com" ||
+      parsed.pathname !== "/mpi-lookup" || parsed.search || parsed.hash) {
+    throw new DiagnosticError("aws_bridge_configuration");
   }
-  return { count: Number.isInteger(body.total) ? body.total : body.entry.length, ihsNumbers: [...ihsNumbers] };
+  const fingerprint = await sha256(args.clientId + ":" + args.clientSecret);
+  const nikHash = await sha256(args.nik);
+  const now = Math.floor(Date.now() / 1000);
+  const assertion = await signBridgeAssertion({
+    iss: "satucore-mpi-lookup", aud: "satucore-mpi-lookup-bridge", purpose: "mpi_lookup",
+    sub: args.userId, tenant_id: args.tenantId, role: args.role,
+    organization_id: args.organizationId, satusehat_organization_id: args.satusehatOrganizationId,
+    patient_id: args.patientId, nik_hash: nikHash, credential_fingerprint: fingerprint,
+    iat: now, exp: now + 60
+  });
+  let response: Response;
+  try {
+    response = await fetch(bridgeUrl, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(35000),
+      headers: {
+        Authorization: args.authorization, "Content-Type": "application/json",
+        "x-satucore-tenant-id": args.tenantId,
+        "x-satucore-local-organization-id": args.organizationId,
+        "x-satucore-organization-id": args.satusehatOrganizationId,
+        "x-satucore-bridge-assertion": assertion
+      },
+      body: JSON.stringify({ operation: "mpi_lookup", patient_id: args.patientId, nik: args.nik })
+    });
+  } catch { throw new DiagnosticError("aws_bridge_transport_error"); }
+  const result = await response.json().catch(() => null);
+  if (!response.ok || !result || result.success !== true || result.stage !== "mpi_lookup" ||
+      result.tenant_id !== args.tenantId || result.organization_id !== args.organizationId ||
+      result.satusehat_organization_id !== args.satusehatOrganizationId ||
+      !Number.isInteger(result.match_count) || !Array.isArray(result.ihs_numbers)) {
+    throw new DiagnosticError("aws_bridge_response_invalid", response.status);
+  }
+  return { count: result.match_count as number, ihsNumbers: result.ihs_numbers as string[] };
 }
 
 Deno.serve(async (req: Request) => {
@@ -189,10 +185,12 @@ Deno.serve(async (req: Request) => {
 
     diagnosticStage = "audit_start";
     await audit(action === "lookup" ? "mpi_lookup_started" : "mpi_confirmation_started", "pending", { connection_id: connection.id, nik_source: selectedNikRows[0].system });
-    diagnosticStage = "oauth";
-    const token = await getSandboxToken(clientId, clientSecret, diagnosticId);
-    diagnosticStage = "mpi_search";
-    const result = await searchPatientByNik(nik, token);
+    diagnosticStage = "aws_mpi_bridge";
+    const result = await callAwsMpiLookup({
+      authorization, tenantId, userId: auth.user.id, role: membership.role,
+      organizationId: patient.organization_id, satusehatOrganizationId: organization.satusehat_organization_id,
+      patientId, nik, clientId, clientSecret
+    });
 
     if (action === "lookup") {
       if (result.count === 0) {
