@@ -113,7 +113,8 @@ describe("P1.3 Patient submission reconciliation safeguards", () => {
     expect(outerCatch).toBeGreaterThan(-1);
     expect(confirmedBranch).toBeGreaterThan(outerCatch);
     expect(unknownOutcome).toBeGreaterThan(confirmedBranch);
-    expect(source).toContain("stage:\"reconciliation_required\"");
+    expect(source).toContain('"reconciliation_required"');
+    expect(source).toContain('"reconciliation_persistence_failed"');
   });
 
   it("does not automatically retry when the network outcome is unknown", () => {
