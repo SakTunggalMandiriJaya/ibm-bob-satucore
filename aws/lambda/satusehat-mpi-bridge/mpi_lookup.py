@@ -86,12 +86,12 @@ def _verify_assertion(token, secret):
     if len(parts) != 3:
         raise ValueError("Invalid MPI assertion")
     header = json.loads(_b64url_decode(parts[0]).decode("utf-8"))
-    claims = json.loads(patient_bridge._b64url_decode(parts[1]).decode("utf-8"))
+    claims = json.loads(_b64url_decode(parts[1]).decode("utf-8"))
     if not isinstance(header, dict) or header.get("alg") != "HS256" or header.get("typ") != "JWT":
         raise ValueError("Unsupported MPI assertion")
     signed = (parts[0] + "." + parts[1]).encode("ascii")
     expected = hmac.new(secret.encode("utf-8"), signed, hashlib.sha256).digest()
-    if not hmac.compare_digest(expected, patient_bridge._b64url_decode(parts[2])):
+    if not hmac.compare_digest(expected, _b64url_decode(parts[2])):
         raise ValueError("Invalid MPI assertion signature")
     now = int(time.time())
     issued, expires = claims.get("iat"), claims.get("exp")
@@ -147,27 +147,27 @@ def lambda_handler(event, context):
     sat_org = headers.get("x-satucore-organization-id", "").strip()
     assertion = headers.get("x-satucore-bridge-assertion", "").strip()
     if not local_org or not sat_org or not assertion:
-        return patient_bridge._response(403, {"success": False, "error": "Signed MPI authorization is required"})
+        return _response(403, {"success": False, "error": "Signed MPI authorization is required"})
     stage = "request_validation"
     try:
         payload = _json_body(event)
         if set(payload) != {"operation", "patient_id", "nik"} or payload.get("operation") != "mpi_lookup":
-            return patient_bridge._response(400, {"success": False, "error": "Only the MPI lookup operation is accepted"})
+            return _response(400, {"success": False, "error": "Only the MPI lookup operation is accepted"})
         patient_id, nik = payload.get("patient_id"), payload.get("nik")
         if not isinstance(patient_id, str) or not patient_id or not isinstance(nik, str) or not re.fullmatch(r"[0-9]{16}", nik):
-            return patient_bridge._response(400, {"success": False, "error": "Valid MPI lookup identifiers are required"})
+            return _response(400, {"success": False, "error": "Valid MPI lookup identifiers are required"})
         stage = "assertion_verification"
         claims = _verify_assertion(assertion, _read_assertion_secret())
         if (claims["tenant_id"] != tenant_id or claims["sub"] != user_id or claims["role"] != role
             or claims["organization_id"] != local_org or claims["satusehat_organization_id"] != sat_org
             or claims["patient_id"] != patient_id
             or not hmac.compare_digest(claims["nik_hash"], hashlib.sha256(nik.encode("ascii")).hexdigest())):
-            return patient_bridge._response(403, {"success": False, "error": "MPI authorization does not match the authenticated facility and Patient context"})
+            return _response(403, {"success": False, "error": "MPI authorization does not match the authenticated facility and Patient context"})
         stage = "credential_lookup"
         client_id, client_secret = _read_secret(local_org)
         fingerprint = hashlib.sha256((client_id + ":" + client_secret).encode("utf-8")).hexdigest()
         if not hmac.compare_digest(fingerprint, claims["credential_fingerprint"]):
-            return patient_bridge._response(403, {"success": False, "error": "Sandbox credentials do not match the selected facility connection"})
+            return _response(403, {"success": False, "error": "Sandbox credentials do not match the selected facility connection"})
         stage = "oauth"
         token_data = urllib.parse.urlencode({"client_id": client_id, "client_secret": client_secret}).encode("utf-8")
         token_status, token = _post(
@@ -175,7 +175,7 @@ def lambda_handler(event, context):
             {"content-type": "application/x-www-form-urlencoded", "accept": "application/json"}, 10
         )
         if not 200 <= token_status < 300 or not isinstance(token, dict) or not token.get("access_token"):
-            return patient_bridge._response(502, {"success": False, "stage": "oauth", "upstream_status": token_status, "error": "SATUSEHAT Sandbox OAuth2 failed"})
+            return _response(502, {"success": False, "stage": "oauth", "upstream_status": token_status, "error": "SATUSEHAT Sandbox OAuth2 failed"})
         stage = "mpi_search"
         query = urllib.parse.urlencode({"identifier": "https://fhir.kemkes.go.id/id/nik|" + nik})
         request = urllib.request.Request(
@@ -189,17 +189,17 @@ def lambda_handler(event, context):
                 count, ihs_numbers = _read_bundle(response)
         except urllib.error.HTTPError as exc:
             # Never log or return provider response bodies; they may contain PHI.
-            return patient_bridge._response(502, {"success": False, "stage": "mpi_search", "upstream_status": exc.code, "error": "SATUSEHAT MPI request failed"})
+            return _response(502, {"success": False, "stage": "mpi_search", "upstream_status": exc.code, "error": "SATUSEHAT MPI request failed"})
         if status < 200 or status >= 300:
-            return patient_bridge._response(502, {"success": False, "stage": "mpi_search", "upstream_status": status, "error": "SATUSEHAT MPI request failed"})
-        return patient_bridge._response(200, {
+            return _response(502, {"success": False, "stage": "mpi_search", "upstream_status": status, "error": "SATUSEHAT MPI request failed"})
+        return _response(200, {
             "success": True, "stage": "mpi_lookup", "tenant_id": tenant_id,
             "organization_id": local_org, "satusehat_organization_id": sat_org,
             "match_count": count, "ihs_numbers": ihs_numbers
         })
     except (ValueError, KeyError, json.JSONDecodeError):
         LOGGER.warning("mpi_bridge_rejected stage=%s", stage)
-        return patient_bridge._response(400, {"success": False, "stage": stage, "error": "Invalid MPI request or bridge configuration"})
+        return _response(400, {"success": False, "stage": stage, "error": "Invalid MPI request or bridge configuration"})
     except Exception as exc:
         LOGGER.warning("mpi_bridge_failed stage=%s error_type=%s", stage, type(exc).__name__)
-        return patient_bridge._response(503, {"success": False, "stage": stage, "error": "SATUSEHAT MPI bridge could not complete the request"})
+        return _response(503, {"success": False, "stage": stage, "error": "SATUSEHAT MPI bridge could not complete the request"})
