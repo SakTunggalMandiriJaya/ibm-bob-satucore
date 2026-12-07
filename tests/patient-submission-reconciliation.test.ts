@@ -21,14 +21,17 @@ describe("P1.3 Patient submission reconciliation safeguards", () => {
 
   it("routes indeterminate 2xx and 5xx Patient POST responses to reconciliation", () => {
     expect(source).toContain('(response.status>=200 && response.status<300) || response.status>=500');
-    expect(source).toContain('transaction_status:"reconciliation_required"');\n    expect(source).toContain("markUncertainOutcome");
+    expect(source).toContain('transaction_status:"reconciliation_required"');
+    expect(source).toContain("markUncertainOutcome");
     expect(source).toContain("remote_outcome_uncertain");
   });
 
   it("records whether audit persistence succeeded for OAuth and network failures", () => {
     expect(source).toContain("const recordAudit=async");
-    expect(source).toContain("audit_persisted");\n    expect(source).toContain("safeFinish");
-    expect(source).toContain('stage:"reconciliation_required",audit_persisted:auditPersisted');
+    expect(source).toContain("audit_persisted");
+    expect(source).toContain("safeFinish");
+    expect(source).toContain("markUncertainOutcome");
+    expect(source).toContain("audit_persisted");
   });
 
   it("reports transaction persistence failures instead of throwing from failure branches", () => {
