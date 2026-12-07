@@ -90,12 +90,19 @@ describe("P1.3 Patient submission reconciliation safeguards", () => {
       "if(resourceUpdateError || connectionUpdateError || auditError)"
     );
     const recovery = source.indexOf("await markReconciliation()", persistenceFailure);
-    const response = source.indexOf('stage:"reconciliation_required"', persistenceFailure);
+    const response = source.indexOf('stage:reconciliationPersisted?"reconciliation_required":"reconciliation_persistence_failed"', persistenceFailure);
 
     expect(persistenceFailure).toBeGreaterThan(-1);
     expect(recovery).toBeGreaterThan(persistenceFailure);
     expect(response).toBeGreaterThan(recovery);
     expect(source).toContain("satusehat_created:true");
+  });
+
+  it("does not claim reconciliation succeeded when the recovery write fails", () => {
+    expect(source).toContain('stage:reconciliationPersisted?"reconciliation_required":"reconciliation_persistence_failed"');
+    expect(source).toContain("reconciliation_persisted:reconciliationPersisted");
+    expect(source).toContain("satusehat.patient_create_reconciliation");
+    expect(source).toContain("do_not_retry:true");
   });
 
   it("handles confirmed creation in outer catch before unknown-network handling", () => {
