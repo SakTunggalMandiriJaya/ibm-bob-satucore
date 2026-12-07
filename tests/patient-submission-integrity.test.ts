@@ -33,13 +33,12 @@ describe("P1.1 actual FHIR payload integrity", () => {
     expect(source).toContain("hasPatientProfile(resource.payload?.meta?.profile)");
   });
 
-  it("requires an official 16-digit NIK or NIK-Ibu before any outbound request", () => {
+  it("requires an official 16-digit patient NIK before any outbound request", () => {
     expect(source).toContain("https://fhir.kemkes.go.id/id/nik");
-    expect(source).toContain("https://fhir.kemkes.go.id/id/nik-ibu");
     expect(source).toContain('identifier?.use==="official"');
     expect(source).toContain('/^[0-9]{16}$/');
-    expect(source).toContain("SATUSEHAT Patient creation requires an official 16-digit NIK or NIK-Ibu identifier");
-    expect(source.indexOf("const hasOfficialNationalIdentifier")).toBeLessThan(source.indexOf("fetch(tokenUrl"));
+    expect(source).toContain("NIK-Ibu submission is not enabled in this release");
+    expect(source.indexOf("const hasOfficialPatientNik")).toBeLessThan(source.indexOf("fetch(tokenUrl"));
   });
 
 
