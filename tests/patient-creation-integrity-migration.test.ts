@@ -82,3 +82,34 @@ describe('P0-1 patient creation integrity migration', () => {
     expect(sql).toMatch(/grant execute on function[\s\S]*?to authenticated/i);
   });
 });
+
+describe('Patient FHIR NIK consistency migration', () => {
+  const migrationPath = join(
+    process.cwd(),
+    'supabase',
+    'migrations',
+    '20261207080000_guard_patient_fhir_nik_identifier.sql'
+  );
+
+  const sql = readFileSync(migrationPath, 'utf8');
+
+  it('guards Patient FHIR inserts and updates at the database boundary', () => {
+    expect(sql).toMatch(/before insert or update of tenant_id, patient_id, resource_type, payload/i);
+    expect(sql).toMatch(/on public\.fhir_resources/i);
+  });
+
+  it('requires the official SATUSEHAT NIK to match the canonical source NIK', () => {
+    expect(sql).toContain("urn:satucore:source-nik");
+    expect(sql).toContain("https://fhir.kemkes.go.id/id/nik");
+    expect(sql).toMatch(/identifier\.value->>'use' = 'official'/i);
+    expect(sql).toMatch(/identifier\.value->>'value'.*v_source_nik/i);
+  });
+
+  it('rejects an outbound NIK when the canonical source has no approved NIK', () => {
+    expect(sql).toMatch(/elsif v_fhir_nik_count <> 0 then[\s\S]*?cannot contain a SATUSEHAT NIK without an approved canonical source NIK/i);
+  });
+
+  it('keeps the trigger function inaccessible to direct client invocation', () => {
+    expect(sql).toMatch(/revoke all on function private\.guard_patient_fhir_nik_identifier\(\) from public, anon, authenticated/i);
+  });
+});
