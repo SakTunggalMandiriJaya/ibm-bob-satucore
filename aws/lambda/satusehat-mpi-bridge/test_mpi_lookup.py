@@ -10,7 +10,7 @@ import types
 import unittest
 from unittest import mock
 
-# Lambda runtime supplies boto3. Stub its Secrets Manager client for local unit tests.
+# The Lambda runtime supplies boto3; stub Secrets Manager for unit tests.
 fake_boto3 = types.ModuleType("boto3")
 fake_boto3.client = lambda *_args, **_kwargs: object()
 sys.modules.setdefault("boto3", fake_boto3)
@@ -56,15 +56,20 @@ class AssertionTests(unittest.TestCase):
         self.secret = "test-bridge-secret-at-least-32-bytes"
         self.now = 1_800_000_000
 
-    def test_valid_assertion(self):
-        token = signed_assertion(self.secret, valid_claims(self.now))
+    def verify(self, claims):
+        token = signed_assertion(self.secret, claims)
         with mock.patch.object(mpi.time, "time", return_value=self.now + 1):
-            claims = mpi._verify_assertion(token, self.secret)
-        self.assertEqual(claims["tenant_id"], "tenant-1")
+            return mpi._verify_assertion(token, self.secret)
+
+    def test_valid_assertion(self):
+        self.assertEqual(self.verify(valid_claims(self.now))["tenant_id"], "tenant-1")
 
     def test_invalid_signature_rejected(self):
         token = signed_assertion(self.secret, valid_claims(self.now))
-        parts = token.split(".")\n        signature = parts[2]\n        parts[2] = ("A" if signature[0] != "A" else "B") + signature[1:]\n        token = ".".join(parts)
+        parts = token.split(".")
+        signature = parts[2]
+        parts[2] = ("A" if signature[0] != "A" else "B") + signature[1:]
+        token = ".".join(parts)
         with mock.patch.object(mpi.time, "time", return_value=self.now + 1):
             with self.assertRaises(ValueError):
                 mpi._verify_assertion(token, self.secret)
@@ -78,10 +83,20 @@ class AssertionTests(unittest.TestCase):
     def test_wrong_role_rejected(self):
         claims = valid_claims(self.now)
         claims["role"] = "submitter"
-        token = signed_assertion(self.secret, claims)
-        with mock.patch.object(mpi.time, "time", return_value=self.now + 1):
-            with self.assertRaises(ValueError):
-                mpi._verify_assertion(token, self.secret)
+        with self.assertRaises(ValueError):
+            self.verify(claims)
+
+    def test_wrong_audience_rejected(self):
+        claims = valid_claims(self.now)
+        claims["aud"] = "another-service"
+        with self.assertRaises(ValueError):
+            self.verify(claims)
+
+    def test_assertion_lifetime_over_limit_rejected(self):
+        claims = valid_claims(self.now)
+        claims["exp"] = self.now + mpi.MAX_ASSERTION_TTL + 1
+        with self.assertRaises(ValueError):
+            self.verify(claims)
 
 
 class BundleTests(unittest.TestCase):
