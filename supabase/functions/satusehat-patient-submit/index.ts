@@ -104,7 +104,7 @@ Deno.serve(async (req) => {
   catch (error) { return reply({success:false,stage:"patient_validation",error:error instanceof Error ? error.message : "Patient create payload is incomplete"},422); }
   const {data:nikIdentifiers,error:nikIdentifierErr}=await admin.from("patient_identifiers").select("id,value,verification_status").eq("tenant_id",tenantId).eq("patient_id",resource.patient_id).eq("system",NIK_SYSTEM);
   if (nikIdentifierErr || !nikIdentifiers || nikIdentifiers.length!==1 || nikIdentifiers[0].value!==patientNik) return reply({success:false,stage:"patient_identity",error:"FHIR NIK must match exactly one tenant-scoped local Patient NIK identifier"},409);
-  const {data:existingIhs,error:existingIhsErr}=await admin.from("patient_identifiers").select("id").eq("tenant_id",tenantId).eq("patient_id",resource.patient_id).eq("system",IHS_SYSTEM).eq("verification_status","verified").limit(1);
+  const {data:existingIhs,error:existingIhsErr}=await admin.from("patient_identifiers").select("id").eq("tenant_id",tenantId).eq("patient_id",resource.patient_id).eq("system",IHS_SYSTEM).limit(1);
   if (existingIhsErr) return reply({success:false,stage:"patient_identity",error:"Could not verify whether the Patient already has an IHS link"},500);
   if (existingIhs?.length) return reply({success:false,stage:"mpi_gate",error:"This Patient already has a verified IHS number. Patient Create is blocked; use the MPI match workflow."},409);
   const {data:mpiDecision,error:mpiDecisionErr}=await admin.from("patient_identity_matches").select("id,matching_service,match_status,created_at").eq("tenant_id",tenantId).eq("patient_id",resource.patient_id).eq("matching_service","satusehat_mpi").order("created_at",{ascending:false}).limit(1).maybeSingle();
