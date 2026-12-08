@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import time
+from datetime import date
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -143,13 +144,30 @@ def _validate_patient(patient):
         raise ValueError("Patient.name required")
     if not isinstance(patient.get("birthDate"), str) or not re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}", patient["birthDate"]):
         raise ValueError("Patient.birthDate required")
+    try:
+        date.fromisoformat(patient["birthDate"])
+    except ValueError as exc:
+        raise ValueError("Patient.birthDate invalid") from exc
     if patient.get("gender") not in {"male", "female", "other", "unknown"}:
         raise ValueError("Patient.gender required")
     if not isinstance(patient.get("address"), list) or not patient["address"]:
         raise ValueError("Patient.address required")
-    # SATUSEHAT address-extension is profile-specific and must be present as an extension.
-    if not any(isinstance(ext, dict) and "url" in ext for ext in patient.get("extension", [])):
-        raise ValueError("Patient administrative address extension required")
+    # MPI v2.1 places administrative-region extensions inside Patient.address[].extension[].
+    # The outer extension carries nested province/city/district/village/RT/RW parts.
+    has_admin_address = False
+    for address in patient["address"]:
+        if not isinstance(address, dict):
+            continue
+        for outer in address.get("extension", []):
+            nested = outer.get("extension", []) if isinstance(outer, dict) else []
+            names = {item.get("url") for item in nested if isinstance(item, dict)}
+            if {"province", "city", "district", "village", "rt", "rw"}.issubset(names):
+                has_admin_address = True
+                break
+        if has_admin_address:
+            break
+    if not has_admin_address:
+        raise ValueError("Patient administrative address extension requires province, city, district, village, RT and RW")
     nik = _official_nik(patient)
     return nik
 
