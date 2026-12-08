@@ -16,6 +16,8 @@ jobs:
           python-version: "3.13"
       - name: Run AWS MPI bridge unit tests
         run: python -m unittest discover -s aws/lambda/satusehat-mpi-bridge -p 'test_*.py' -v
+      - name: Run AWS Patient create bridge unit tests
+        run: python -m unittest discover -s aws/lambda/satusehat-patient-create-bridge -p 'test_*.py' -v
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
