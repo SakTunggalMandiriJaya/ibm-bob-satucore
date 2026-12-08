@@ -131,6 +131,24 @@ Deno.serve(async (req: Request) => {
     if (error) throw new Error("Audit persistence failed.");
   };
 
+  const persistMpiResult = async (
+    matchStatus: "no_match" | "matched" | "multiple_matches" | "human_review",
+    matchCount: number,
+    ihsNumber: string | null
+  ) => {
+    const { data, error } = await admin.from("patient_identity_matches").insert({
+      tenant_id: tenantId,
+      patient_id: patientId,
+      matching_service: "satusehat_mpi",
+      request_reference: diagnosticId,
+      match_status: matchStatus,
+      matched_ihs_number: ihsNumber,
+      candidate_results: { source: "satusehat_mpi", match_count: matchCount }
+    }).select("id").single();
+    if (error || !data?.id) throw new Error("MPI result persistence failed.");
+    return data.id as string;
+  };
+
   let diagnosticStage = "patient_scope";
   const diagnosticId = crypto.randomUUID();
   try {
@@ -198,13 +216,16 @@ Deno.serve(async (req: Request) => {
 
     if (action === "lookup") {
       if (result.count === 0) {
+        await persistMpiResult("no_match", 0, null);
         await audit("not_found", "success", { match_count: 0, connection_id: connection.id });
         return reply({ success: true, action, outcome: "not_found", match_count: 0, ihs_number: null, can_confirm_match: false });
       }
       if (result.count !== 1 || result.ihsNumbers.length !== 1) {
+        await persistMpiResult(result.count > 1 ? "multiple_matches" : "human_review", result.count, null);
         await audit("manual_review", "blocked", { match_count: result.count, distinct_ihs_count: result.ihsNumbers.length, connection_id: connection.id });
         return reply({ success: true, action, outcome: "manual_review", match_count: result.count, ihs_number: null, can_confirm_match: false });
       }
+      await persistMpiResult("matched", 1, result.ihsNumbers[0]);
       await audit("match_found", "success", { match_count: 1, connection_id: connection.id });
       return reply({ success: true, action, outcome: "match_found", match_count: 1, ihs_number: result.ihsNumbers[0], can_confirm_match: true });
     }
@@ -217,6 +238,7 @@ Deno.serve(async (req: Request) => {
     }
 
     diagnosticStage = "ihs_confirmation";
+    const confirmationMatchId = await persistMpiResult("matched", 1, selectedIhs);
     const { data: linked, error: linkError } = await admin.rpc("confirm_satusehat_patient_ihs", {
       p_tenant_id: tenantId, p_patient_id: patientId, p_organization_id: patient.organization_id,
       p_connection_id: connection.id, p_ihs_number: selectedIhs, p_actor_user_id: auth.user.id
@@ -225,6 +247,10 @@ Deno.serve(async (req: Request) => {
       await audit("confirmation_persistence_failed", "failure", { reason: "atomic_ihs_link_rpc_failed", connection_id: connection.id });
       return reply({ success: false, stage: "identifier_link", error: "The confirmed IHS could not be saved atomically. No success is reported." }, 409);
     }
+    const { error: reviewedError } = await admin.from("patient_identity_matches").update({
+      reviewed_by: auth.user.id, reviewed_at: new Date().toISOString()
+    }).eq("id", confirmationMatchId).eq("tenant_id", tenantId).eq("patient_id", patientId);
+    if (reviewedError) return reply({ success: false, stage: "match_review_audit", error: "IHS was linked but MPI review metadata requires reconciliation." }, 500);
     return reply({ success: true, action, outcome: "linked", patient_id: patientId, ihs_number: selectedIhs, verification_status: "verified" });
   } catch (error) {
     const category = error instanceof DiagnosticError ? error.category : (error instanceof Error && error.message === "Audit persistence failed." ? "audit_persistence_failed" : "provider_or_database_error");
