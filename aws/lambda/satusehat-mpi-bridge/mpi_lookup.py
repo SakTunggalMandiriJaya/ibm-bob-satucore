@@ -140,17 +140,24 @@ def _read_bundle(response):
     ):
         raise ValueError("Paginated MPI Bundle is not accepted")
     ihs = set()
+    patients = []
+    per_entry_ihs_hashes = []
     for entry in body["entry"]:
         patient = entry.get("resource") if isinstance(entry, dict) else None
         if not isinstance(patient, dict) or patient.get("resourceType") != "Patient":
             raise ValueError("MPI Bundle contains a non-Patient entry")
+        patients.append(patient)
+        entry_ihs = set()
         for identifier in patient.get("identifier", []):
             if (isinstance(identifier, dict)
                 and identifier.get("system") == "https://fhir.kemkes.go.id/id/ihs-number"
                 and identifier.get("use") == "official"
                 and isinstance(identifier.get("value"), str)
                 and identifier["value"].strip()):
-                ihs.add(identifier["value"].strip())
+                value = identifier["value"].strip()
+                ihs.add(value)
+                entry_ihs.add(hashlib.sha256(value.encode("utf-8")).hexdigest())
+        per_entry_ihs_hashes.append(sorted(entry_ihs))
     total = body.get("total")
     if total is not None:
         if (not isinstance(total, int) or isinstance(total, bool)
@@ -159,7 +166,32 @@ def _read_bundle(response):
         count = total
     else:
         count = len(body["entry"])
-    return count, sorted(ihs)
+
+    def consistent(field):
+        values = [json.dumps(patient.get(field), sort_keys=True, separators=(",", ":"))
+                  for patient in patients]
+        return bool(values) and all(value != "null" for value in values) and len(set(values)) == 1
+
+    resource_ids = [
+        hashlib.sha256(str(patient.get("id", "")).encode("utf-8")).hexdigest()
+        for patient in patients if isinstance(patient.get("id"), str) and patient.get("id")
+    ]
+    diagnostics = {
+        "resource_count": count,
+        "distinct_resource_id_count": len(set(resource_ids)),
+        "ihs_identifier_count_per_entry": [len(values) for values in per_entry_ihs_hashes],
+        "distinct_ihs_hash_count": len({
+            value for values in per_entry_ihs_hashes for value in values
+        }),
+        "same_name_across_entries": consistent("name"),
+        "same_birth_date_across_entries": consistent("birthDate"),
+        "same_gender_across_entries": consistent("gender"),
+        "active_values": [
+            patient.get("active") if isinstance(patient.get("active"), bool) else None
+            for patient in patients
+        ],
+    }
+    return count, sorted(ihs), diagnostics
 
 
 def lambda_handler(event, context):
@@ -211,12 +243,17 @@ def lambda_handler(event, context):
         try:
             with urllib.request.urlopen(request, timeout=18) as response:
                 status = response.status
-                count, ihs_numbers = _read_bundle(response)
+                count, ihs_numbers, bundle_diagnostics = _read_bundle(response)
         except urllib.error.HTTPError as exc:
             # Never log or return provider response bodies; they may contain PHI.
             return _response(502, {"success": False, "stage": "mpi_search", "upstream_status": exc.code, "error": "SATUSEHAT MPI request failed"})
         if status < 200 or status >= 300:
             return _response(502, {"success": False, "stage": "mpi_search", "upstream_status": status, "error": "SATUSEHAT MPI request failed"})
+        if count > 1:
+            LOGGER.warning("mpi_bundle_diagnostic %s", json.dumps({
+                "request_id": getattr(context, "aws_request_id", None),
+                **bundle_diagnostics,
+            }, separators=(",", ":")))
         return _response(200, {
             "success": True, "stage": "mpi_lookup", "tenant_id": tenant_id,
             "organization_id": local_org, "satusehat_organization_id": sat_org,
