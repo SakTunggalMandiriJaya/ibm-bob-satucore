@@ -196,3 +196,13 @@ This schema evidence narrows the implementation design, but it does not yet prov
 - **NOT VERIFIED:** Real synthetic Sandbox MPI recheck, Patient POST, remote Patient ID/IHS persistence, concurrency behavior against live Supabase, cross-tenant negative runtime tests and end-to-end reconciliation.
 
 The branch implementation is not a claim of live integration. Do not enable the new Edge Function until the AWS route, authorizer, secret and Lambda are deployed and verified.
+
+
+### Final branch CI checkpoint (2026-12-08)
+
+- **PASS:** GitHub Actions run [47962090241](https://github.com/SakTunggalMandiriJaya/ibm-bob-satucore/actions/runs/47962090241) completed successfully on branch `fix/mpi-aws-egress`.
+- Patient-create bridge: 23 Python unit tests passed, including signed-assertion checks, tenant binding, payload integrity, Patient minimum data, final MPI match block, MPI transport failure, Patient POST timeout and unreadable success-response reconciliation.
+- Existing MPI bridge: 18 Python unit tests passed.
+- Deno type checks passed for both Patient-submit and MPI-lookup Edge Functions.
+- Deno MPI policy tests and Patient-create fresh no-match gate tests passed.
+- This is branch CI evidence only; it is not evidence of deployed AWS resources or live SATUSEHAT Sandbox transactions.
