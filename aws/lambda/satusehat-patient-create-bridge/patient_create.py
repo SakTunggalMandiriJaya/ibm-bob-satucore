@@ -290,6 +290,8 @@ def lambda_handler(event, context):
                 return _response(502, {"success": False, "stage": "patient_post", "upstream_status": exc.code, "outcome": "rejected", "error": "SATUSEHAT rejected Patient creation"})
             return _response(202, {"success": False, "stage": "reconciliation_required", "outcome": "unknown", "upstream_status": exc.code, "error": "SATUSEHAT returned a server error. Reconcile before retrying."})
         except (TimeoutError, urllib.error.URLError):
+            if stage == "mpi_recheck":
+                return _response(502, {"success": False, "stage": "mpi_recheck", "outcome": "not_attempted", "error": "SATUSEHAT MPI recheck could not complete. Patient creation was not attempted."})
             # The remote server may have committed the Patient; never instruct an automatic retry.
             return _response(202, {"success": False, "stage": "reconciliation_required", "outcome": "unknown", "error": "Patient create outcome is unknown. Reconcile with SATUSEHAT before retrying."})
         if not 200 <= status < 300:
