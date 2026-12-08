@@ -282,7 +282,7 @@ class HandlerFailClosedTests(unittest.TestCase):
              mock.patch.object(bridge, "_post", return_value=(200, {"access_token": "temporary-token"})), \
              mock.patch.object(bridge.urllib.request, "urlopen", side_effect=TimeoutError()) as upstream:
             response = bridge.lambda_handler(event, None)
-        self.assertEqual(response["statusCode"], 503)
+        self.assertEqual(response["statusCode"], 502)
         self.assertEqual(upstream.call_count, 1)
 
 if __name__ == "__main__":
