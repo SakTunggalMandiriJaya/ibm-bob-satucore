@@ -212,10 +212,10 @@ class HandlerFailClosedTests(unittest.TestCase):
             "name": [{"text": "MUST NOT LEAK"}]
         })
         event = self._event()
-        with mock.patch.object(bridge.time, "time", return_value=1_800_000_001), \\
-             mock.patch.object(bridge, "_read_assertion_secret", return_value="test-bridge-assertion-secret-long-enough"), \\
-             mock.patch.object(bridge, "_read_facility_secret", return_value=("client", "secret")), \\
-             mock.patch.object(bridge, "_post", return_value=(200, {"access_token": "temporary-token"})), \\
+        with mock.patch.object(bridge.time, "time", return_value=1_800_000_001), \
+             mock.patch.object(bridge, "_read_assertion_secret", return_value="test-bridge-assertion-secret-long-enough"), \
+             mock.patch.object(bridge, "_read_facility_secret", return_value=("client", "secret")), \
+             mock.patch.object(bridge, "_post", return_value=(200, {"access_token": "temporary-token"})), \
              mock.patch.object(bridge.urllib.request, "urlopen", side_effect=[mpi_response, patient_response]):
             response = bridge.lambda_handler(event, None)
         self.assertEqual(response["statusCode"], 200)
@@ -228,7 +228,7 @@ class HandlerFailClosedTests(unittest.TestCase):
     def test_cross_tenant_context_rejected(self):
         event = self._event()
         event["requestContext"]["authorizer"]["lambda"]["tenant_id"] = "tenant-other"
-        with mock.patch.object(bridge.time, "time", return_value=1_800_000_001), \\
+        with mock.patch.object(bridge.time, "time", return_value=1_800_000_001), \
              mock.patch.object(bridge, "_read_assertion_secret", return_value="test-bridge-assertion-secret-long-enough"):
             response = bridge.lambda_handler(event, None)
         self.assertEqual(response["statusCode"], 403)
@@ -238,17 +238,17 @@ class HandlerFailClosedTests(unittest.TestCase):
         body = json.loads(event["body"])
         body["patient"]["gender"] = "male"
         event["body"] = json.dumps(body)
-        with mock.patch.object(bridge.time, "time", return_value=1_800_000_001), \\
+        with mock.patch.object(bridge.time, "time", return_value=1_800_000_001), \
              mock.patch.object(bridge, "_read_assertion_secret", return_value="test-bridge-assertion-secret-long-enough"):
             response = bridge.lambda_handler(event, None)
         self.assertEqual(response["statusCode"], 409)
 
     def test_unknown_provider_outcome_requires_reconciliation(self):
         event = self._event()
-        with mock.patch.object(bridge.time, "time", return_value=1_800_000_001), \\
-             mock.patch.object(bridge, "_read_assertion_secret", return_value="test-bridge-assertion-secret-long-enough"), \\
-             mock.patch.object(bridge, "_read_facility_secret", return_value=("client", "secret")), \\
-             mock.patch.object(bridge, "_post", return_value=(200, {"access_token": "temporary-token"})), \\
+        with mock.patch.object(bridge.time, "time", return_value=1_800_000_001), \
+             mock.patch.object(bridge, "_read_assertion_secret", return_value="test-bridge-assertion-secret-long-enough"), \
+             mock.patch.object(bridge, "_read_facility_secret", return_value=("client", "secret")), \
+             mock.patch.object(bridge, "_post", return_value=(200, {"access_token": "temporary-token"})), \
              mock.patch.object(bridge.urllib.request, "urlopen", side_effect=TimeoutError()):
             response = bridge.lambda_handler(event, None)
         self.assertEqual(response["statusCode"], 202)
