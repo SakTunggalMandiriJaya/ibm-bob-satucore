@@ -1,4 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { classifyPatientSearch } from "./policy.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const NIK_SYSTEM = "https://fhir.kemkes.go.id/id/nik";
@@ -181,20 +182,21 @@ Deno.serve(async (req: Request) => {
     });
 
     if (action === "lookup") {
-      if (result.count === 0) {
+      const classification = classifyPatientSearch(result.count, result.ihsNumbers);
+      if (classification === "not_found") {
         await audit("not_found", "success", { match_count: 0, connection_id: connection.id });
-        return reply({ success: true, action, outcome: "not_found", match_count: 0, ihs_number: null, can_confirm_match: false });
+        return reply({ success: true, action, outcome: classification, match_count: 0, ihs_number: null, can_confirm_match: false });
       }
-      if (result.ihsNumbers.length !== 1) {
+      if (classification === "manual_review") {
         await audit("manual_review", "blocked", { match_count: result.count, distinct_ihs_count: result.ihsNumbers.length, connection_id: connection.id });
-        return reply({ success: true, action, outcome: "manual_review", match_count: result.count, ihs_number: null, can_confirm_match: false });
+        return reply({ success: true, action, outcome: classification, match_count: result.count, ihs_number: null, can_confirm_match: false });
       }
-      if (result.count > 1) {
+      if (classification === "duplicate_records_same_ihs") {
         await audit("duplicate_records_same_ihs", "blocked", { match_count: result.count, distinct_ihs_count: 1, connection_id: connection.id });
-        return reply({ success: true, action, outcome: "duplicate_records_same_ihs", match_count: result.count, ihs_number: result.ihsNumbers[0], can_confirm_match: true, requires_human_confirmation: true });
+        return reply({ success: true, action, outcome: classification, match_count: result.count, ihs_number: result.ihsNumbers[0], can_confirm_match: true, requires_human_confirmation: true });
       }
       await audit("match_found", "success", { match_count: 1, connection_id: connection.id });
-      return reply({ success: true, action, outcome: "match_found", match_count: 1, ihs_number: result.ihsNumbers[0], can_confirm_match: true });
+      return reply({ success: true, action, outcome: classification, match_count: 1, ihs_number: result.ihsNumbers[0], can_confirm_match: true });
     }
 
     const selectedIhs = String(input.ihs_number ?? "").trim();
