@@ -111,3 +111,34 @@ The local database should retain the source identifier, confirmed IHS value, ver
 - **NOT VERIFIED:** Synthetic Sandbox MPI lookup, human confirmation, Patient create-by-NIK, Patient submission, idempotency/concurrency, cross-tenant runtime tests and actual remote reconciliation.
 
 No changes to `main`, no live Supabase deployment and no production submission were made as part of this branch work.
+
+
+## Document-source reconciliation (2026-12-08)
+
+The implementation sequence above is grounded in the supplied SATUSEHAT MPI guide (v2.1, 23 October 2023) and checked against the currently published SATUSEHAT Platform pages:
+
+- [MPI — Pasien dengan NIK](https://satusehat.kemkes.go.id/platform/docs/id/master-data/master-patient-index/pasien-nik/): GET Patient by NIK first; if an IHS is found, use it for RME submission; if not found, proceed to POST Create Patient.
+- [MPI — ReST API](https://satusehat.kemkes.go.id/platform/docs/id/master-data/master-patient-index/rest-api-mpi/): OAuth2 client_credentials and FHIR R4 Patient search/create operations.
+- [FHIR Patient resource](https://satusehat.kemkes.go.id/platform/docs/id/fhir/resources/patient/): the Patient IHS is obtained from MPI and the lookup is a FHIR GET.
+- [SSRME technical prerequisites](https://satusehat.kemkes.go.id/platform/docs/id/fhir/prerequisites/): Patient IHS is required for downstream Patient-linked reporting.
+
+The supplied MPI v2.1 guide explicitly marks the following NIK Patient data as mandatory for Create Patient: identifier, name, birthDate, gender, address and address-extension. Its workflow requires the initial GET search before POST create. The live official page also describes the same two-step decision. This is not permission to create on every lookup error: only a confirmed no-match may advance to the separately validated and human-approved create path. Errors, incomplete Bundles, pagination, ambiguous results or unavailable MPI must stop for retry/reconciliation/manual review.
+
+The supplied SSRME technical guide v2.0 (1 September 2026) has separate prerequisites: RME integration and credentials, real-time encounter submission, available patient KYC service, and valid practitioner SIP at the relevant facility. SSRME access follows consent-based normal flow; emergency bypass is a distinct emergency path. These SSRME conditions are not substitutes for the MPI/Patient registration sequence and are not automatically part of the Patient-create transaction.
+
+## Live Patient-submit baseline captured
+
+- **VERIFIED:** Live Supabase Edge Function `satusehat-patient-submit` was version 13 at retrieval on 2026-12-08.
+- **IMPLEMENTED:** Exact v13 `index.ts` source preserved at `supabase/functions/satusehat-patient-submit/live-baseline-v13/index.ts`; provenance recorded in the adjacent README.
+- **VERIFIED:** The live v13 function performs OAuth token retrieval and FHIR Patient POST directly from Supabase Edge Functions. This violates the mandatory AWS-only egress architecture.
+- **VERIFIED:** The v13 function already contains safeguards that must be retained in the replacement: authenticated user and active tenant role, tenant-scoped Patient FHIR resource, payload hash check, exact-resource approval and active approver, tested Sandbox connection, Organization ID and backend facility allowlist, idempotency ledger, transaction/audit persistence and unknown-outcome reconciliation.
+- **VERIFIED:** v13 is a single Create Patient path. It does not enforce an MPI-first decision gate or the human-confirmed existing-IHS path. This must be corrected before any live Patient submission is enabled.
+- **NOT DEPLOYED:** No change was made to the live Edge Function.
+
+## Current branch/CI checkpoint
+
+- Branch `fix/mpi-aws-egress` is 24 commits ahead of `main`, 0 behind, before the baseline snapshot commits recorded after this checkpoint. Recalculate branch comparison before any PR.
+- GitHub Actions run [47959180616](https://github.com/SakTunggalMandiriJaya/ibm-bob-satucore/actions/runs/47959180616) completed successfully: Python MPI bridge job and Deno MPI policy job both completed with success (18 Python tests and 5 Deno tests).
+- These tests validate the branch MPI implementation only. They do not prove AWS deployment, live Edge Function behavior, actual SATUSEHAT Sandbox connectivity, or Patient end-to-end completion.
+
+No main-branch changes, live database migrations, Edge Function deployments, AWS resource deployments, secret changes or SATUSEHAT submissions were performed.
