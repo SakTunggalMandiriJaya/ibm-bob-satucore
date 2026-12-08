@@ -212,8 +212,11 @@ def _extract_remote_identity(response_body):
     remote_id = response_body.get("id")
     if not isinstance(remote_id, str) or not re.fullmatch(r"[A-Za-z0-9]{1,64}", remote_id):
         return None, None
+    identifiers = response_body.get("identifier", [])
+    if not isinstance(identifiers, list):
+        return remote_id, None
     ihs_values = {
-        item.get("value") for item in response_body.get("identifier", [])
+        item.get("value") for item in identifiers
         if isinstance(item, dict) and item.get("system") == IHS_SYSTEM
         and item.get("use") == "official" and isinstance(item.get("value"), str)
         and re.fullmatch(r"[A-Za-z0-9]{1,64}", item["value"])
@@ -287,7 +290,11 @@ def lambda_handler(event, context):
         try:
             with urllib.request.urlopen(request, timeout=25) as response:
                 status = response.status
-                provider_body = _read_provider_json(response)
+                try:
+                    provider_body = _read_provider_json(response)
+                except (ValueError, json.JSONDecodeError):
+                    return _response(202, {"success": False, "stage": "reconciliation_required", "outcome": "unconfirmed",
+                        "upstream_status": status, "error": "SATUSEHAT returned an unreadable success response. Reconcile before retrying."})
         except urllib.error.HTTPError as exc:
             if 400 <= exc.code < 500:
                 return _response(502, {"success": False, "stage": "patient_post", "upstream_status": exc.code, "outcome": "rejected", "error": "SATUSEHAT rejected Patient creation"})
