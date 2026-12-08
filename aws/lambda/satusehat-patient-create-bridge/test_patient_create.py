@@ -244,16 +244,20 @@ class HandlerFailClosedTests(unittest.TestCase):
         self.assertEqual(response["statusCode"], 409)
 
     def test_unknown_provider_outcome_requires_reconciliation(self):
+        class MpiResponse:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def read(self, _limit): return json.dumps({"resourceType": "Bundle", "total": 0, "entry": []}).encode()
         event = self._event()
         with mock.patch.object(bridge.time, "time", return_value=1_800_000_001), \
              mock.patch.object(bridge, "_read_assertion_secret", return_value="test-bridge-assertion-secret-long-enough"), \
              mock.patch.object(bridge, "_read_facility_secret", return_value=("client", "secret")), \
              mock.patch.object(bridge, "_post", return_value=(200, {"access_token": "temporary-token"})), \
-             mock.patch.object(bridge.urllib.request, "urlopen", side_effect=TimeoutError()):
+             mock.patch.object(bridge.urllib.request, "urlopen", side_effect=[MpiResponse(), TimeoutError()]):
             response = bridge.lambda_handler(event, None)
         self.assertEqual(response["statusCode"], 202)
         self.assertEqual(json.loads(response["body"])["stage"], "reconciliation_required")
-
     def test_final_mpi_match_blocks_patient_post(self):
         class MpiResponse:
             status = 200
