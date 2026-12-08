@@ -50,7 +50,7 @@ async function signBridgeAssertion(claims: Record<string, string | number>) {
 function validatePatientCreatePayload(patient: any): string {
   if (!patient || patient.resourceType !== "Patient") throw new Error("FHIR Patient resource required");
   if (!Array.isArray(patient.name) || patient.name.length === 0) throw new Error("Patient.name required");
-  if (typeof patient.birthDate !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(patient.birthDate) ||
+  if (typeof patient.birthDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(patient.birthDate) ||
       Number.isNaN(Date.parse(patient.birthDate)) || new Date(patient.birthDate).toISOString().slice(0,10) !== patient.birthDate) {
     throw new Error("Patient.birthDate required and must be a valid date");
   }
@@ -65,7 +65,7 @@ function validatePatientCreatePayload(patient: any): string {
   );
   if (!hasAdministrativeAddress) throw new Error("Patient.address administrative region extension is incomplete");
   const n = (Array.isArray(patient.identifier) ? patient.identifier : []).filter((x: any) =>
-    x?.system === NIK_SYSTEM && x?.use === "official" && typeof x?.value === "string" && /^\\d{16}$/.test(x.value)
+    x?.system === NIK_SYSTEM && x?.use === "official" && typeof x?.value === "string" && /^\d{16}$/.test(x.value)
   );
   if (n.length !== 1) throw new Error("Exactly one official 16-digit NIK is required");
   return n[0].value;
@@ -133,11 +133,9 @@ Deno.serve(async (req) => {
   const clientId=Deno.env.get(connection.client_id_reference);
   const clientSecret=Deno.env.get(connection.client_secret_reference);
   if (!clientId || !clientSecret) return reply({success:false,stage:"credentials",error:"Configured Sandbox credential references are not present in Edge Function Secrets"},409);
-  const tokenUrl=connection.token_url;
-  const apiBase=connection.api_base_url?.replace(/\/+$/,"");
-  let tokenParsed:URL,apiParsed:URL; try { tokenParsed=new URL(tokenUrl); apiParsed=new URL(apiBase); } catch { return reply({success:false,stage:"configuration",error:"Invalid Sandbox URL"},409); }
-  if (!tokenUrl || !apiBase || tokenParsed.protocol!=="https:" || apiParsed.protocol!=="https:" || tokenParsed.hostname!=="api-satusehat-stg.dto.kemkes.go.id" || apiParsed.hostname!=="api-satusehat-stg.dto.kemkes.go.id" || tokenParsed.pathname!=="/oauth2/v1/accesstoken" || (apiParsed.pathname!=="" && apiParsed.pathname!=="/fhir-r4/v1") || tokenParsed.searchParams.get("grant_type")!=="client_credentials") return reply({success:false,stage:"configuration",error:"Only the documented SATUSEHAT Sandbox OAuth2 and FHIR API paths are permitted"},409);
-  const endpoint=apiBase.endsWith("/fhir-r4/v1") ? apiBase+"/Patient" : apiBase+"/fhir-r4/v1/Patient";
+  const bridgeUrl=Deno.env.get("SATUSEHAT_AWS_PATIENT_CREATE_URL") ?? "";
+  let bridgeParsed:URL; try { bridgeParsed=new URL(bridgeUrl); } catch { return reply({success:false,stage:"configuration",error:"AWS Patient-create bridge URL is not configured"},409); }
+  if (bridgeParsed.protocol!=="https:" || bridgeParsed.hostname!==BRIDGE_HOST || bridgeParsed.pathname!=="/patient-create" || bridgeParsed.search || bridgeParsed.hash) return reply({success:false,stage:"configuration",error:"Only the approved AWS Patient-create bridge endpoint is permitted"},409);
   const {data:prior,error:priorErr}=await admin.from("integration_transactions").select("id,transaction_status,response_status,response_body,error_code,error_message_sanitized,fhir_resource_id,transaction_type").eq("tenant_id",tenantId).eq("idempotency_key",idempotencyKey).maybeSingle();
   if (priorErr) return reply({success:false,stage:"transaction",error:"Could not check idempotency ledger"},500);
   if (prior) {
