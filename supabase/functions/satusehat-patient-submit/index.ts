@@ -203,7 +203,7 @@ Deno.serve(async (req) => {
     });
     const bridgeBody=await response.json().catch(()=>null);
     if (response.status===202 || bridgeBody?.stage==="reconciliation_required" || bridgeBody?.outcome==="unknown" || bridgeBody?.outcome==="created_unlinked") {
-      await finish("reconciliation_required",{response_status:response.status,response_body:{stage:bridgeBody?.stage??null,outcome:bridgeBody?.outcome??null,upstream_status:bridgeBody?.upstream_status??null},error_code:"bridge_outcome_unknown",error_message_sanitized:"AWS Patient bridge reports an unknown or incomplete remote outcome; reconcile before retry"});
+      await finish("reconciliation_required",{response_status:response.status,response_body:{stage:bridgeBody?.stage??null,outcome:bridgeBody?.outcome??null,upstream_status:bridgeBody?.upstream_status??null,remote_patient_id:bridgeBody?.remote_patient_id??null},request_reference:bridgeBody?.remote_patient_id??resource.resource_id??resource.id,error_code:"bridge_outcome_unknown",error_message_sanitized:"AWS Patient bridge reports an unknown or incomplete remote outcome; reconcile before retry"});
       await admin.from("audit_logs").insert({tenant_id:tenantId,actor_user_id:user.id,action:"satusehat.patient_create",entity_type:"integration_transaction",entity_id:tx.id,outcome:"pending",metadata:{environment:"sandbox",stage:"aws_bridge",fhir_resource_id:resourceId,approval_id:approvalId}});
       return reply({success:false,stage:"reconciliation_required",transaction_id:tx.id,error:"Patient creation outcome requires reconciliation. Do not retry."},202);
     }
