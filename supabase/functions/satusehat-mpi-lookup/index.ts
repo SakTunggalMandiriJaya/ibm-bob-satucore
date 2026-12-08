@@ -76,7 +76,7 @@ async function callAwsMpiBridge(args: {
       !Array.isArray(result.ihs_numbers) || result.ihs_numbers.some((v: unknown) => typeof v !== "string")) {
     throw new DiagnosticError("aws_mpi_bridge_invalid_response", response.status);
   }
-  return { count: result.match_count as number, ihsNumbers: result.ihs_numbers as string[] };
+  return { count: result.match_count as number, ihsNumbers: result.ihs_numbers as string[], reconciliation: result.reconciliation };
 }
 
 Deno.serve(async (req: Request) => {
