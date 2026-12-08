@@ -12,6 +12,8 @@ import base64
 import boto3
 import re
 
+from reconcile import reconcile_candidates
+
 FHIR_PATIENT_URL = "https://api-satusehat-stg.dto.kemkes.go.id/fhir-r4/v1/Patient"
 TOKEN_URL = "https://api-satusehat-stg.dto.kemkes.go.id/oauth2/v1/accesstoken?grant_type=client_credentials"
 SECRETS = boto3.client("secretsmanager")
@@ -115,12 +117,12 @@ def _verify_assertion(token, secret):
         or expires - issued > MAX_ASSERTION_TTL):
         raise ValueError("MPI assertion expired")
     required = ("iss", "aud", "purpose", "sub", "tenant_id", "role", "organization_id",
-                "satusehat_organization_id", "patient_id", "nik_hash", "credential_fingerprint")
+                "satusehat_organization_id", "patient_id", "nik_hash", "identity_hash", "credential_fingerprint")
     if any(not isinstance(claims.get(k), str) or not claims[k] for k in required):
         raise ValueError("MPI assertion claims incomplete")
     if claims["iss"] != "satucore-mpi-lookup" or claims["aud"] != "satucore-mpi-lookup-bridge" or claims["purpose"] != "mpi_lookup":
         raise ValueError("MPI assertion purpose invalid")
-    for key in ("nik_hash", "credential_fingerprint"):
+    for key in ("nik_hash", "identity_hash", "credential_fingerprint"):
         value = claims[key]
         if len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
             raise ValueError("MPI assertion digest invalid")
@@ -150,7 +152,7 @@ def _read_bundle(response):
         entry_ihs = set()
         for identifier in patient.get("identifier", []):
             if (isinstance(identifier, dict)
-                and identifier.get("system") == "https://fhir.kemkes.go.id/id/ihs-number"
+                and identifier.get("system") in {"https://fhir.kemkes.go.id/id/ihs-number", "https://fhir.kemkes.go.id/id/patient-ihs-number"}
                 and identifier.get("use") == "official"
                 and isinstance(identifier.get("value"), str)
                 and identifier["value"].strip()):
@@ -191,7 +193,7 @@ def _read_bundle(response):
             for patient in patients
         ],
     }
-    return count, sorted(ihs), diagnostics
+    return count, sorted(ihs), diagnostics, patients
 
 
 def lambda_handler(event, context):
@@ -208,9 +210,12 @@ def lambda_handler(event, context):
     stage = "request_validation"
     try:
         payload = _json_body(event)
-        if set(payload) != {"operation", "patient_id", "nik"} or payload.get("operation") != "mpi_lookup":
+        if set(payload) != {"operation", "patient_id", "nik", "identity"} or payload.get("operation") != "mpi_lookup":
             return _response(400, {"success": False, "error": "Only the MPI lookup operation is accepted"})
-        patient_id, nik = payload.get("patient_id"), payload.get("nik")
+        patient_id, nik, identity = payload.get("patient_id"), payload.get("nik"), payload.get("identity")
+        if (not isinstance(identity, dict) or set(identity) != {"name", "birth_date", "gender"}
+            or any(not isinstance(identity.get(k), str) or not identity[k].strip() for k in ("name", "birth_date", "gender"))):
+            return _response(400, {"success": False, "error": "Complete local identity fields are required"})
         if not isinstance(patient_id, str) or not patient_id or not isinstance(nik, str) or not re.fullmatch(r"[0-9]{16}", nik):
             return _response(400, {"success": False, "error": "Valid MPI lookup identifiers are required"})
         stage = "assertion_verification"
@@ -218,7 +223,8 @@ def lambda_handler(event, context):
         if (claims["tenant_id"] != tenant_id or claims["sub"] != user_id or claims["role"] != role
             or claims["organization_id"] != local_org or claims["satusehat_organization_id"] != sat_org
             or claims["patient_id"] != patient_id
-            or not hmac.compare_digest(claims["nik_hash"], hashlib.sha256(nik.encode("ascii")).hexdigest())):
+            or not hmac.compare_digest(claims["nik_hash"], hashlib.sha256(nik.encode("ascii")).hexdigest())
+            or not hmac.compare_digest(claims["identity_hash"], hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest())):
             return _response(403, {"success": False, "error": "MPI authorization does not match the authenticated facility and Patient context"})
         stage = "credential_lookup"
         client_id, client_secret = _read_secret(local_org)
@@ -243,12 +249,13 @@ def lambda_handler(event, context):
         try:
             with urllib.request.urlopen(request, timeout=18) as response:
                 status = response.status
-                count, ihs_numbers, bundle_diagnostics = _read_bundle(response)
+                count, ihs_numbers, bundle_diagnostics, patients = _read_bundle(response)
         except urllib.error.HTTPError as exc:
             # Never log or return provider response bodies; they may contain PHI.
             return _response(502, {"success": False, "stage": "mpi_search", "upstream_status": exc.code, "error": "SATUSEHAT MPI request failed"})
         if status < 200 or status >= 300:
             return _response(502, {"success": False, "stage": "mpi_search", "upstream_status": status, "error": "SATUSEHAT MPI request failed"})
+        reconciliation = reconcile_candidates({**identity, "nik": nik}, patients)
         if count > 1:
             LOGGER.warning("mpi_bundle_diagnostic %s", json.dumps({
                 "request_id": getattr(context, "aws_request_id", None),
@@ -257,7 +264,8 @@ def lambda_handler(event, context):
         return _response(200, {
             "success": True, "stage": "mpi_lookup", "tenant_id": tenant_id,
             "organization_id": local_org, "satusehat_organization_id": sat_org,
-            "match_count": count, "ihs_numbers": ihs_numbers
+            "match_count": count, "ihs_numbers": ihs_numbers,
+            "reconciliation": reconciliation
         })
     except (ValueError, KeyError, json.JSONDecodeError):
         LOGGER.warning("mpi_bridge_rejected stage=%s", stage)
