@@ -255,18 +255,24 @@ def lambda_handler(event, context):
                 status = response.status
                 provider_body = _read_provider_json(response)
         except urllib.error.HTTPError as exc:
-            return _response(502, {"success": False, "stage": "patient_post", "upstream_status": exc.code, "outcome": "rejected", "error": "SATUSEHAT rejected Patient creation"})
+            if 400 <= exc.code < 500:
+                return _response(502, {"success": False, "stage": "patient_post", "upstream_status": exc.code, "outcome": "rejected", "error": "SATUSEHAT rejected Patient creation"})
+            return _response(202, {"success": False, "stage": "reconciliation_required", "outcome": "unknown", "upstream_status": exc.code, "error": "SATUSEHAT returned a server error. Reconcile before retrying."})
         except (TimeoutError, urllib.error.URLError):
             # The remote server may have committed the Patient; never instruct an automatic retry.
             return _response(202, {"success": False, "stage": "reconciliation_required", "outcome": "unknown", "error": "Patient create outcome is unknown. Reconcile with SATUSEHAT before retrying."})
-        if not 200 <= status < 300 or provider_body.get("resourceType") != "Patient":
-            return _response(502, {"success": False, "stage": "patient_post", "upstream_status": status, "outcome": "unconfirmed", "error": "SATUSEHAT response did not confirm Patient creation"})
+        if not 200 <= status < 300:
+            return _response(502, {"success": False, "stage": "patient_post", "upstream_status": status, "outcome": "rejected", "error": "SATUSEHAT rejected Patient creation"})
+        if provider_body.get("resourceType") != "Patient":
+            return _response(202, {"success": False, "stage": "reconciliation_required", "outcome": "unconfirmed", "upstream_status": status, "error": "SATUSEHAT returned an unrecognized success response. Reconcile before retrying."})
         remote_id, ihs = _extract_remote_identity(provider_body)
-        if not remote_id:
-            return _response(202, {"success": False, "stage": "reconciliation_required", "outcome": "created_unlinked", "upstream_status": status, "error": "SATUSEHAT returned a Patient resource without a valid resource ID. Do not retry."})
+        if not remote_id or not ihs:
+            return _response(202, {"success": False, "stage": "reconciliation_required", "outcome": "created_unlinked",
+                "upstream_status": status, "remote_patient_id": remote_id,
+                "error": "SATUSEHAT response lacks a verifiable remote Patient ID or official IHS identifier. Do not retry."})
         # Return only minimum identifiers and HTTP status; never echo the Patient or provider body.
         return _response(200, {"success": True, "stage": "created", "outcome": "created", "upstream_status": status,
-            "remote_patient_id": remote_id, "ihs_number": ihs, "ihs_identifier_system": IHS_SYSTEM if ihs else None})
+            "remote_patient_id": remote_id, "ihs_number": ihs, "ihs_identifier_system": IHS_SYSTEM})
     except (ValueError, KeyError, json.JSONDecodeError, TypeError):
         LOGGER.warning("patient_create_bridge_rejected stage=%s", stage)
         return _response(400, {"success": False, "stage": stage, "error": "Invalid Patient-create request or bridge configuration"})
