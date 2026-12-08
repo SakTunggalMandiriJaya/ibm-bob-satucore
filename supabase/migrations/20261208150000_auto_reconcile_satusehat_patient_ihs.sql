@@ -59,7 +59,7 @@ begin
 
   select pi.* into v_existing from public.patient_identifiers pi
   where pi.tenant_id = p_tenant_id
-    and pi.system = 'https://fhir.kemkes.go.id/id/ihs-number'
+    and pi.system in ('https://fhir.kemkes.go.id/id/ihs-number', 'https://fhir.kemkes.go.id/id/patient-ihs-number')
     and pi.value = p_ihs_number
   for update;
 
