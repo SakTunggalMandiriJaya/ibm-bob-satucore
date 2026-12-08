@@ -126,7 +126,7 @@ class BundleTests(unittest.TestCase):
                 "use": "official", "value": "P123"
             }]}
         }]}
-        count, ihs, diagnostics = self.read(body)
+        count, ihs, diagnostics, patients = self.read(body)
         self.assertEqual((count, ihs), (1, ["P123"]))
         self.assertEqual(diagnostics["distinct_ihs_hash_count"], 1)
         self.assertEqual(len(patients), 1)
@@ -137,7 +137,7 @@ class BundleTests(unittest.TestCase):
             {"resource": {"resourceType": "Patient", "identifier": [identifier]}},
             {"resource": {"resourceType": "Patient", "identifier": [identifier]}}
         ]}
-        count, ihs, diagnostics = self.read(body)
+        count, ihs, diagnostics, patients = self.read(body)
         self.assertEqual((count, ihs), (2, ["P123"]))
         self.assertEqual(diagnostics["distinct_ihs_hash_count"], 1)
         self.assertEqual(diagnostics["distinct_resource_id_count"], 0)
@@ -153,7 +153,7 @@ class BundleTests(unittest.TestCase):
                 "system": "https://fhir.kemkes.go.id/id/ihs-number", "use": "official", "value": "P2"
             }]}}
         ]}
-        count, ihs, diagnostics = self.read(body)
+        count, ihs, diagnostics, patients = self.read(body)
         self.assertEqual((count, ihs), (2, ["P1", "P2"]))
         self.assertEqual(diagnostics["distinct_ihs_hash_count"], 2)
         self.assertEqual(len(patients), 2)
