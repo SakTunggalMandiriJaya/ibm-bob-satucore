@@ -35,6 +35,15 @@ begin
     raise exception 'Active authorized tenant membership required';
   end if;
 
+  if p_candidate_results->>'decision' <> 'auto_selected'
+     or p_candidate_results->>'reason' <> 'single_unique_ihs_on_fully_matching_active_record'
+     or not (coalesce(p_candidate_results->'patient_references', '[]'::jsonb) ? p_selected_patient_reference) then
+    raise exception 'Automatic MPI decision evidence is incomplete or inconsistent';
+  end if;
+
+  -- Serialize links for the same tenant/IHS to prevent concurrent duplicate inserts.
+  perform pg_advisory_xact_lock(hashtextextended(p_tenant_id::text || ':' || p_ihs_number, 0));
+
   select p.* into v_patient from public.patients p
   where p.id = p_patient_id and p.tenant_id = p_tenant_id
     and p.organization_id = p_organization_id and p.active = true
