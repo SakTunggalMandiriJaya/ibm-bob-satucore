@@ -25,7 +25,7 @@ function localOfficialName(value: unknown): string | null {
   const names = value.filter((item: any) => item && typeof item === "object");
   const official = names.filter((item: any) => item.use === "official");
   const candidates = official.length ? official : names;
-  const values = [...new Set(candidates.map((item: any) => typeof item.text === "string" ? item.text.trim().replace(/\\s+/g, " ") : "").filter(Boolean))];
+  const values = [...new Set(candidates.map((item: any) => typeof item.text === "string" ? item.text.trim().replace(/\s+/g, " ") : "").filter(Boolean))];
   return values.length === 1 ? values[0] : null;
 }
 async function signBridgeAssertion(claims: Record<string, unknown>, secret: string) {
@@ -53,7 +53,8 @@ async function callAwsMpiBridge(args: {
     iss: "satucore-mpi-lookup", aud: "satucore-mpi-lookup-bridge", purpose: "mpi_lookup",
     sub: args.userId, tenant_id: args.tenantId, role: args.role,
     organization_id: args.localOrganizationId, satusehat_organization_id: args.satusehatOrganizationId,
-    patient_id: args.patientId, nik_hash: await sha256Hex(args.nik),\n    identity_hash: await sha256Hex(JSON.stringify({ birth_date: args.identity.birth_date, gender: args.identity.gender, name: args.identity.name })),
+    patient_id: args.patientId, nik_hash: await sha256Hex(args.nik),
+    identity_hash: await sha256Hex(JSON.stringify({ birth_date: args.identity.birth_date, gender: args.identity.gender, name: args.identity.name })),
     credential_fingerprint: await sha256Hex(args.clientId + ":" + args.clientSecret),
     iat: now, exp: now + 60
   }, secret);
