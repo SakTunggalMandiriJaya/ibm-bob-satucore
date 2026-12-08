@@ -146,7 +146,7 @@ Deno.serve(async (req: Request) => {
     const localName = localOfficialName(patient.name);
     const localBirthDate = typeof patient.birth_date === "string" ? patient.birth_date : "";
     const localGender = typeof patient.administrative_gender === "string" ? patient.administrative_gender.trim().toLowerCase() : "";
-    if (!localName || !localBirthDate || !localGender) {
+    if (!localName || !localBirthDate || !localGender || localGender === "unknown") {
       await audit("local_identity_incomplete", "blocked", { reason: "name_birth_date_or_gender_missing" });
       return reply({ success: false, outcome: "manual_review", error: "Complete local name, date of birth and gender are required for automatic MPI reconciliation." }, 409);
     }
