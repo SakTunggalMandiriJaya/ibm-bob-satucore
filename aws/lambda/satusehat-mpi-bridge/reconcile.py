@@ -56,7 +56,7 @@ def _identifiers(patient, system):
     if not isinstance(identifiers, list):
         return found
     for identifier in identifiers:
-        if not isinstance(identifier, dict) or identifier.get("system") != system:
+        if not isinstance(identifier, dict) or identifier.get("system") != system or identifier.get("use") != "official":
             continue
         value = identifier.get("value")
         if isinstance(value, str) and value.strip():
