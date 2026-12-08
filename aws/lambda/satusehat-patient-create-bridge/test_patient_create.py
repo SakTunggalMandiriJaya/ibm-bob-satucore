@@ -201,20 +201,22 @@ class HandlerFailClosedTests(unittest.TestCase):
 
     def test_full_success_returns_minimized_patient_identity(self):
         class ProviderResponse:
-            status = 201
+            def __init__(self, status, body): self.status, self.body = status, body
             def __enter__(self): return self
             def __exit__(self, *_args): return False
-            def read(self, _limit): return json.dumps({
-                "resourceType": "Patient", "id": "P123",
-                "identifier": [{"system": bridge.IHS_SYSTEM, "use": "official", "value": "P123"}],
-                "name": [{"text": "MUST NOT LEAK"}]
-            }).encode()
+            def read(self, _limit): return json.dumps(self.body).encode()
+        mpi_response = ProviderResponse(200, {"resourceType": "Bundle", "total": 0, "entry": []})
+        patient_response = ProviderResponse(201, {
+            "resourceType": "Patient", "id": "P123",
+            "identifier": [{"system": bridge.IHS_SYSTEM, "use": "official", "value": "P123"}],
+            "name": [{"text": "MUST NOT LEAK"}]
+        })
         event = self._event()
         with mock.patch.object(bridge.time, "time", return_value=1_800_000_001), \\
              mock.patch.object(bridge, "_read_assertion_secret", return_value="test-bridge-assertion-secret-long-enough"), \\
              mock.patch.object(bridge, "_read_facility_secret", return_value=("client", "secret")), \\
              mock.patch.object(bridge, "_post", return_value=(200, {"access_token": "temporary-token"})), \\
-             mock.patch.object(bridge.urllib.request, "urlopen", return_value=ProviderResponse()):
+             mock.patch.object(bridge.urllib.request, "urlopen", side_effect=[mpi_response, patient_response]):
             response = bridge.lambda_handler(event, None)
         self.assertEqual(response["statusCode"], 200)
         result = json.loads(response["body"])
@@ -252,6 +254,36 @@ class HandlerFailClosedTests(unittest.TestCase):
         self.assertEqual(response["statusCode"], 202)
         self.assertEqual(json.loads(response["body"])["stage"], "reconciliation_required")
 
+    def test_final_mpi_match_blocks_patient_post(self):
+        class MpiResponse:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def read(self, _limit):
+                return json.dumps({"resourceType": "Bundle", "total": 1, "entry": [
+                    {"resource": {"resourceType": "Patient", "identifier": []}}
+                ]}).encode()
+        event = self._event()
+        with mock.patch.object(bridge.time, "time", return_value=1_800_000_001), \
+             mock.patch.object(bridge, "_read_assertion_secret", return_value="test-bridge-assertion-secret-long-enough"), \
+             mock.patch.object(bridge, "_read_facility_secret", return_value=("client", "secret")), \
+             mock.patch.object(bridge, "_post", return_value=(200, {"access_token": "temporary-token"})), \
+             mock.patch.object(bridge.urllib.request, "urlopen", return_value=MpiResponse()) as upstream:
+            response = bridge.lambda_handler(event, None)
+        self.assertEqual(response["statusCode"], 409)
+        self.assertEqual(json.loads(response["body"])["outcome"], "match_found")
+        self.assertEqual(upstream.call_count, 1)
+
+    def test_mpi_recheck_failure_never_attempts_patient_post(self):
+        event = self._event()
+        with mock.patch.object(bridge.time, "time", return_value=1_800_000_001), \
+             mock.patch.object(bridge, "_read_assertion_secret", return_value="test-bridge-assertion-secret-long-enough"), \
+             mock.patch.object(bridge, "_read_facility_secret", return_value=("client", "secret")), \
+             mock.patch.object(bridge, "_post", return_value=(200, {"access_token": "temporary-token"})), \
+             mock.patch.object(bridge.urllib.request, "urlopen", side_effect=TimeoutError()) as upstream:
+            response = bridge.lambda_handler(event, None)
+        self.assertEqual(response["statusCode"], 503)
+        self.assertEqual(upstream.call_count, 1)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
