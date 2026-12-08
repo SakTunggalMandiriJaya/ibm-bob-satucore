@@ -210,7 +210,7 @@ Deno.serve(async (req: Request) => {
           p_tenant_id: tenantId, p_patient_id: patientId, p_organization_id: patient.organization_id,
           p_connection_id: connection.id, p_ihs_number: decision.ihs_number, p_actor_user_id: auth.user.id,
           p_selected_patient_reference: decision.selected_patient_reference,
-          p_candidate_results: { match_count: decision.match_count, reason: decision.reason, patient_references: decision.patient_references }
+          p_candidate_results: { decision: decision.outcome, match_count: decision.match_count, reason: decision.reason, patient_references: decision.patient_references }
         });
         if (linkError || !linked?.success) {
           await audit("automatic_ihs_link_failed", "failure", { reason: "atomic_auto_link_rpc_failed", connection_id: connection.id });
