@@ -142,3 +142,27 @@ The supplied SSRME technical guide v2.0 (1 September 2026) has separate prerequi
 - These tests validate the branch MPI implementation only. They do not prove AWS deployment, live Edge Function behavior, actual SATUSEHAT Sandbox connectivity, or Patient end-to-end completion.
 
 No main-branch changes, live database migrations, Edge Function deployments, AWS resource deployments, secret changes or SATUSEHAT submissions were performed.
+
+
+## Live schema reconciliation (read-only, 2026-12-08)
+
+The live Supabase schema contains the following existing workflow structures; no database changes were made:
+
+- `patient_identity_matches`: tenant, Patient, matching service, request reference, match status, matched IHS, candidate results, reviewer and review timestamp. Allowed states include `pending`, `matched`, `multiple_matches`, `no_match`, `error`, `human_review`.
+- `submission_approvals`: tenant, exact FHIR resource, decision, approver, approved payload hash and decision timestamp.
+- `integration_transactions`: tenant/facility/connection/resource references, idempotency key, request/response metadata and transaction status. A database UNIQUE constraint exists on `(tenant_id, idempotency_key)`; supported statuses include `processing`, `succeeded`, `failed`, `retry_pending`, and `reconciliation_required`.
+- `patient_identifiers`: tenant/Patient-scoped identifiers with verification status.
+- `confirm_satusehat_patient_ihs`: live SECURITY DEFINER RPC, with the expected tenant, Patient, Organization, connection, IHS and actor parameters.
+
+RLS is enabled through tenant/role policies on the identity-match, identifier, approval and transaction tables. The Patient submission replacement must use server-side checks and must not rely on client-written match rows or approvals as proof without verifying their ownership, status and exact payload hash.
+
+### Implementation guardrails from this inspection
+
+1. Do not invent a new MPI-decision table before assessing whether `patient_identity_matches` can safely represent the authoritative SATUSEHAT lookup result. Verify the existing matching service values, candidate-result shape and write paths first.
+2. A `no_match` state must be written only from a successful, complete AWS-mediated SATUSEHAT MPI response with zero matches. Network errors, malformed responses, pagination or multiple matches must never be converted to `no_match`.
+3. The Create Patient path must require a current tenant/Patient-scoped `no_match` record, a validated FHIR Patient payload and a separate active human approval for the exact payload hash.
+4. A confirmed `matched` IHS path must link the IHS atomically and must not call Patient POST.
+5. Keep the existing unique idempotency constraint. The AWS bridge must not accept an untrusted client-supplied credential or Organization mapping; it must validate the signed assertion and resolve credentials from the facility-scoped Secrets Manager mapping.
+6. The existing live connection table has both local `organization_id` and facility credential references. Resolve the Patient's owning facility and require exactly one matching tested connection; do not broaden to an arbitrary tenant-wide connection.
+
+This schema evidence narrows the implementation design, but it does not yet prove the live MPI decision rows are populated correctly or that their write path is secure. Those must be traced before the create gate is implemented.
