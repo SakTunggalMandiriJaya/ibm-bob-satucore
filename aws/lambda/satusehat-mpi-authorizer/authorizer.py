@@ -4,7 +4,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-ALLOWED_ROLES = {"tenant_admin", "clinic_admin", "data_manager", "clinician", "reviewer"}
+ALLOWED_ROLES = {"tenant_admin", "clinic_admin", "data_manager", "clinician", "reviewer", "submitter"}
 
 
 def _get_json(url, headers, timeout=5):
