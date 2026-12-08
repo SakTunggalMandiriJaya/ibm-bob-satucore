@@ -1,6 +1,27 @@
--- Standardize SATUSEHAT IHS persistence on the official MPI identifier system.
--- The deployed RPC already uses this system; this forward migration aligns fresh environments
--- and prevents the historical patient-ihs-number URI from being reintroduced.
+-- MPI lookup responses use /ihs-number; persisted Patient.identifier uses /patient-ihs-number.
+-- Refuse ambiguous backfills rather than silently creating duplicate/cross-patient links.
+do $$
+begin
+  if exists (
+    select 1
+    from public.patient_identifiers legacy
+    join public.patient_identifiers canonical
+      on canonical.tenant_id = legacy.tenant_id
+     and canonical.value = legacy.value
+     and canonical.system = 'https://fhir.kemkes.go.id/id/patient-ihs-number'
+    where legacy.system = 'https://fhir.kemkes.go.id/id/ihs-number'
+  ) then
+    raise exception 'IHS identifier URI migration blocked: a canonical Patient IHS identifier already exists for a legacy value';
+  end if;
+end;
+$$;
+
+update public.patient_identifiers
+set system = 'https://fhir.kemkes.go.id/id/patient-ihs-number'
+where system = 'https://fhir.kemkes.go.id/id/ihs-number';
+
+-- Standardize persisted SATUSEHAT Patient identifiers on the Patient resource mapping.
+-- MPI lookup responses retain their separate /ihs-number URI; Patient.identifier uses /patient-ihs-number.
 create or replace function public.confirm_satusehat_patient_ihs(
   p_tenant_id uuid,
   p_patient_id uuid,
@@ -60,7 +81,7 @@ begin
   select pi.* into v_existing
   from public.patient_identifiers pi
   where pi.tenant_id = p_tenant_id
-    and pi.system = 'https://fhir.kemkes.go.id/id/ihs-number'
+    and pi.system = 'https://fhir.kemkes.go.id/id/patient-ihs-number'
     and pi.value = p_ihs_number
   for update;
 
@@ -79,7 +100,7 @@ begin
       assigner, is_primary, verification_status
     ) values (
       p_tenant_id, p_patient_id,
-      'https://fhir.kemkes.go.id/id/ihs-number',
+      'https://fhir.kemkes.go.id/id/patient-ihs-number',
       p_ihs_number, 'IHS', 'SATUSEHAT MPI', false, 'verified'
     );
   end if;
@@ -95,7 +116,7 @@ begin
       'event', 'ihs_linked',
       'connection_id', p_connection_id,
       'confirmation_method', 'fresh_mpi_lookup_and_explicit_user_confirmation',
-      'ihs_system', 'https://fhir.kemkes.go.id/id/ihs-number'
+      'ihs_system', 'https://fhir.kemkes.go.id/id/patient-ihs-number'
     )
   );
 
