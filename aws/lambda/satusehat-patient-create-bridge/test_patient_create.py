@@ -169,5 +169,89 @@ class HandlerFailClosedTests(unittest.TestCase):
         self.assertEqual(result["statusCode"], 400)
 
 
+    def _event(self, patient=None, claims=None, secret="test-bridge-assertion-secret-long-enough"):
+        patient = patient or patient_payload()
+        payload_hash = bridge._sha256(bridge._stable_json(patient))
+        body = {
+            "operation": "patient_create", "patient_id": "patient-1",
+            "fhir_resource_id": "resource-1", "approval_id": "approval-1",
+            "transaction_id": "transaction-1", "idempotency_key": "idem-123456789012345",
+            "payload_hash": payload_hash, "patient": patient
+        }
+        claims = claims or {
+            "iss": "satucore-patient-create", "aud": "satucore-patient-create-bridge",
+            "purpose": "patient_create", "sub": "user-1", "tenant_id": "tenant-1",
+            "role": "submitter", "organization_id": "org-1", "satusehat_organization_id": "sat-org-1",
+            "patient_id": "patient-1", "fhir_resource_id": "resource-1", "approval_id": "approval-1",
+            "transaction_id": "transaction-1", "idempotency_hash": bridge._sha256(body["idempotency_key"]),
+            "payload_hash": payload_hash, "nik_hash": bridge._sha256("1234567890123456"),
+            "credential_fingerprint": bridge._sha256("client:secret"),
+            "iat": 1_800_000_000, "exp": 1_800_000_060
+        }
+        return {
+            "headers": {
+                "x-satucore-local-organization-id": "org-1",
+                "x-satucore-organization-id": "sat-org-1",
+                "x-satucore-bridge-assertion": signed(secret, claims)
+            },
+            "requestContext": {"authorizer": {"lambda": {
+                "tenant_id": "tenant-1", "user_id": "user-1", "role": "submitter"}}},
+            "body": json.dumps(body)
+        }
+
+    def test_full_success_returns_minimized_patient_identity(self):
+        class ProviderResponse:
+            status = 201
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def read(self, _limit): return json.dumps({
+                "resourceType": "Patient", "id": "P123",
+                "identifier": [{"system": bridge.IHS_SYSTEM, "use": "official", "value": "P123"}],
+                "name": [{"text": "MUST NOT LEAK"}]
+            }).encode()
+        event = self._event()
+        with mock.patch.object(bridge.time, "time", return_value=1_800_000_001), \\
+             mock.patch.object(bridge, "_read_assertion_secret", return_value="test-bridge-assertion-secret-long-enough"), \\
+             mock.patch.object(bridge, "_read_facility_secret", return_value=("client", "secret")), \\
+             mock.patch.object(bridge, "_post", return_value=(200, {"access_token": "temporary-token"})), \\
+             mock.patch.object(bridge.urllib.request, "urlopen", return_value=ProviderResponse()):
+            response = bridge.lambda_handler(event, None)
+        self.assertEqual(response["statusCode"], 200)
+        result = json.loads(response["body"])
+        self.assertEqual(result["remote_patient_id"], "P123")
+        self.assertEqual(result["ihs_number"], "P123")
+        self.assertNotIn("MUST NOT LEAK", response["body"])
+        self.assertNotIn("1234567890123456", response["body"])
+
+    def test_cross_tenant_context_rejected(self):
+        event = self._event()
+        event["requestContext"]["authorizer"]["lambda"]["tenant_id"] = "tenant-other"
+        with mock.patch.object(bridge.time, "time", return_value=1_800_000_001), \\
+             mock.patch.object(bridge, "_read_assertion_secret", return_value="test-bridge-assertion-secret-long-enough"):
+            response = bridge.lambda_handler(event, None)
+        self.assertEqual(response["statusCode"], 403)
+
+    def test_payload_hash_mismatch_rejected(self):
+        event = self._event()
+        body = json.loads(event["body"])
+        body["patient"]["gender"] = "male"
+        event["body"] = json.dumps(body)
+        with mock.patch.object(bridge.time, "time", return_value=1_800_000_001), \\
+             mock.patch.object(bridge, "_read_assertion_secret", return_value="test-bridge-assertion-secret-long-enough"):
+            response = bridge.lambda_handler(event, None)
+        self.assertEqual(response["statusCode"], 409)
+
+    def test_unknown_provider_outcome_requires_reconciliation(self):
+        event = self._event()
+        with mock.patch.object(bridge.time, "time", return_value=1_800_000_001), \\
+             mock.patch.object(bridge, "_read_assertion_secret", return_value="test-bridge-assertion-secret-long-enough"), \\
+             mock.patch.object(bridge, "_read_facility_secret", return_value=("client", "secret")), \\
+             mock.patch.object(bridge, "_post", return_value=(200, {"access_token": "temporary-token"})), \\
+             mock.patch.object(bridge.urllib.request, "urlopen", side_effect=TimeoutError()):
+            response = bridge.lambda_handler(event, None)
+        self.assertEqual(response["statusCode"], 202)
+        self.assertEqual(json.loads(response["body"])["stage"], "reconciliation_required")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
