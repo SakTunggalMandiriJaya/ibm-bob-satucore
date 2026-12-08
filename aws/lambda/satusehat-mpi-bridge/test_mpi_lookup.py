@@ -149,6 +149,13 @@ class BundleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.read({"resourceType": "Patient", "entry": []})
 
+    def test_bundle_total_below_entry_count_rejected(self):
+        body = {"resourceType": "Bundle", "total": 0, "entry": [
+            {"resource": {"resourceType": "Patient", "identifier": []}}
+        ]}
+        with self.assertRaises(ValueError):
+            self.read(body)
+
 
 class HandlerTests(unittest.TestCase):
     def test_missing_authorizer_context_fails_closed(self):
