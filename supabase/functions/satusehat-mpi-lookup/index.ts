@@ -79,7 +79,11 @@ async function callAwsMpiLookup(args: {
   if (!response.ok || !result || result.success !== true || result.stage !== "mpi_lookup" ||
       result.tenant_id !== args.tenantId || result.organization_id !== args.organizationId ||
       result.satusehat_organization_id !== args.satusehatOrganizationId ||
-      !Number.isInteger(result.match_count) || !Array.isArray(result.ihs_numbers)) {
+      !Number.isInteger(result.match_count) || result.match_count < 0 ||
+      !Array.isArray(result.ihs_numbers) ||
+      !result.ihs_numbers.every((value: unknown) => typeof value === "string" && /^[A-Za-z0-9]{1,64}$/.test(value)) ||
+      (result.match_count === 0 && result.ihs_numbers.length !== 0) ||
+      (result.match_count === 1 && result.ihs_numbers.length !== 1)) {
     throw new DiagnosticError("aws_bridge_response_invalid", response.status);
   }
   return { count: result.match_count as number, ihsNumbers: result.ihs_numbers as string[] };
