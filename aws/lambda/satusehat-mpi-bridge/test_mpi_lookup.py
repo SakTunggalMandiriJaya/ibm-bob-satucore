@@ -98,6 +98,16 @@ class AssertionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.verify(claims)
 
+    def test_non_object_claims_rejected(self):
+        token = signed_assertion(self.secret, ["not", "an", "object"])
+        with mock.patch.object(mpi.time, "time", return_value=self.now + 1):
+            with self.assertRaises(ValueError):
+                mpi._verify_assertion(token, self.secret)
+
+    def test_non_canonical_base64url_rejected(self):
+        with self.assertRaises(ValueError):
+            mpi._b64url_decode("ab=c")
+
 
 class BundleTests(unittest.TestCase):
     def read(self, body):
@@ -134,16 +144,26 @@ class BundleTests(unittest.TestCase):
         ]}
         self.assertEqual(self.read(body), (2, ["P1", "P2"]))
 
-    def test_non_official_and_non_patient_identifiers_ignored(self):
+    def test_non_patient_entry_rejected(self):
         body = {"resourceType": "Bundle", "total": 1, "entry": [
-            {"resource": {"resourceType": "Observation", "identifier": [{
-                "system": "https://fhir.kemkes.go.id/id/ihs-number", "use": "official", "value": "P1"
-            }]}},
-            {"resource": {"resourceType": "Patient", "identifier": [{
-                "system": "https://fhir.kemkes.go.id/id/ihs-number", "use": "usual", "value": "P2"
-            }]}}
+            {"resource": {"resourceType": "Observation", "identifier": []}}
         ]}
-        self.assertEqual(self.read(body), (1, []))
+        with self.assertRaises(ValueError):
+            self.read(body)
+
+    def test_next_page_link_rejected(self):
+        body = {"resourceType": "Bundle", "total": 1, "entry": [], "link": [
+            {"relation": "next", "url": "https://example.invalid"}
+        ]}
+        with self.assertRaises(ValueError):
+            self.read(body)
+
+    def test_incomplete_bundle_total_rejected(self):
+        body = {"resourceType": "Bundle", "total": 2, "entry": [
+            {"resource": {"resourceType": "Patient", "identifier": []}}
+        ]}
+        with self.assertRaises(ValueError):
+            self.read(body)
 
     def test_malformed_bundle_rejected(self):
         with self.assertRaises(ValueError):
