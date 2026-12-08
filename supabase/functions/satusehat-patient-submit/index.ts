@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { isFreshMpiNoMatch } from "./policy.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -108,8 +109,7 @@ Deno.serve(async (req) => {
   if (existingIhsErr) return reply({success:false,stage:"patient_identity",error:"Could not verify whether the Patient already has an IHS link"},500);
   if (existingIhs?.length) return reply({success:false,stage:"mpi_gate",error:"This Patient already has a verified IHS number. Patient Create is blocked; use the MPI match workflow."},409);
   const {data:mpiDecision,error:mpiDecisionErr}=await admin.from("patient_identity_matches").select("id,matching_service,match_status,created_at").eq("tenant_id",tenantId).eq("patient_id",resource.patient_id).eq("matching_service","satusehat_mpi").order("created_at",{ascending:false}).limit(1).maybeSingle();
-  const mpiAgeMs=mpiDecision?.created_at ? Date.now()-Date.parse(mpiDecision.created_at) : Number.POSITIVE_INFINITY;
-  if (mpiDecisionErr || !mpiDecision || mpiDecision.match_status!=="no_match" || !Number.isFinite(mpiAgeMs) || mpiAgeMs<0 || mpiAgeMs>15*60*1000) return reply({success:false,stage:"mpi_gate",error:"A successful, recent SATUSEHAT MPI no-match result is required before Create Patient. Run MPI lookup again; errors and ambiguous matches cannot authorize creation."},409);
+  if (mpiDecisionErr || !isFreshMpiNoMatch(mpiDecision)) return reply({success:false,stage:"mpi_gate",error:"A successful, recent SATUSEHAT MPI no-match result is required before Create Patient. Run MPI lookup again; errors and ambiguous matches cannot authorize creation."},409);
   const actualHash=String(resource.payload_hash??"");
   if (!/^[0-9a-f]{64}$/.test(actualHash)) return reply({success:false,stage:"integrity",error:"Stored FHIR payload hash is invalid"},409);
   const computedHash=await sha256(stableJson(resource.payload));
