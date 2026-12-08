@@ -20,6 +20,14 @@ async function sha256Hex(value: string) {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
   return [...digest].map((v) => v.toString(16).padStart(2, "0")).join("");
 }
+function localOfficialName(value: unknown): string | null {
+  if (!Array.isArray(value)) return null;
+  const names = value.filter((item: any) => item && typeof item === "object");
+  const official = names.filter((item: any) => item.use === "official");
+  const candidates = official.length ? official : names;
+  const values = [...new Set(candidates.map((item: any) => typeof item.text === "string" ? item.text.trim().replace(/\\s+/g, " ") : "").filter(Boolean))];
+  return values.length === 1 ? values[0] : null;
+}
 async function signBridgeAssertion(claims: Record<string, unknown>, secret: string) {
   if (new TextEncoder().encode(secret).length < 32) throw new DiagnosticError("bridge_assertion_secret_invalid");
   const head = b64url(new TextEncoder().encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
@@ -31,7 +39,7 @@ async function signBridgeAssertion(claims: Record<string, unknown>, secret: stri
 }
 async function callAwsMpiBridge(args: {
   tenantId: string; userId: string; role: string; localOrganizationId: string;
-  satusehatOrganizationId: string; patientId: string; nik: string; clientId: string;
+  satusehatOrganizationId: string; patientId: string; nik: string; identity: { name: string; birth_date: string; gender: string }; clientId: string;
   clientSecret: string; authToken: string;
 }) {
   const endpoint = Deno.env.get("SATUSEHAT_AWS_MPI_LOOKUP_URL");
@@ -45,7 +53,7 @@ async function callAwsMpiBridge(args: {
     iss: "satucore-mpi-lookup", aud: "satucore-mpi-lookup-bridge", purpose: "mpi_lookup",
     sub: args.userId, tenant_id: args.tenantId, role: args.role,
     organization_id: args.localOrganizationId, satusehat_organization_id: args.satusehatOrganizationId,
-    patient_id: args.patientId, nik_hash: await sha256Hex(args.nik),
+    patient_id: args.patientId, nik_hash: await sha256Hex(args.nik),\n    identity_hash: await sha256Hex(JSON.stringify({ birth_date: args.identity.birth_date, gender: args.identity.gender, name: args.identity.name })),
     credential_fingerprint: await sha256Hex(args.clientId + ":" + args.clientSecret),
     iat: now, exp: now + 60
   }, secret);
@@ -59,7 +67,7 @@ async function callAwsMpiBridge(args: {
       "X-Satucore-Organization-Id": args.satusehatOrganizationId,
       "X-Satucore-Bridge-Assertion": assertion
     },
-    body: JSON.stringify({ operation: "mpi_lookup", patient_id: args.patientId, nik: args.nik }),
+    body: JSON.stringify({ operation: "mpi_lookup", patient_id: args.patientId, nik: args.nik, identity: args.identity }),
     redirect: "error", signal: AbortSignal.timeout(25000)
   });
   const result = await response.json().catch(() => null);
@@ -117,7 +125,7 @@ Deno.serve(async (req: Request) => {
   const diagnosticId = crypto.randomUUID();
   try {
     const { data: patient, error: patientError } = await admin.from("patients")
-      .select("id,tenant_id,organization_id,active").eq("id", patientId).eq("tenant_id", tenantId).maybeSingle();
+      .select("id,tenant_id,organization_id,active,name,birth_date,administrative_gender").eq("id", patientId).eq("tenant_id", tenantId).maybeSingle();
     if (patientError) return reply({ success: false, stage: "patient_scope", error: "Could not load the tenant Patient." }, 500);
     if (!patient || !patient.active || !patient.organization_id) return reply({ success: false, stage: "patient_scope", error: "Active Patient with a facility Organization was not found." }, 404);
 
@@ -134,6 +142,14 @@ Deno.serve(async (req: Request) => {
         error: nikRows?.length ? "Multiple NIK identifiers exist; manual review is required." : "A mapped NIK identifier is required." }, 409);
     }
     const nik = String(selectedNikRows[0].value ?? "").trim();
+    const localName = localOfficialName(patient.name);
+    const localBirthDate = typeof patient.birth_date === "string" ? patient.birth_date : "";
+    const localGender = typeof patient.administrative_gender === "string" ? patient.administrative_gender.trim().toLowerCase() : "";
+    if (!localName || !localBirthDate || !localGender) {
+      await audit("local_identity_incomplete", "blocked", { reason: "name_birth_date_or_gender_missing" });
+      return reply({ success: false, outcome: "manual_review", error: "Complete local name, date of birth and gender are required for automatic MPI reconciliation." }, 409);
+    }
+    const localIdentity = { name: localName, birth_date: localBirthDate, gender: localGender };
     if (!/^\d{16}$/.test(nik)) {
       await audit("nik_format_invalid", "blocked", { reason: "nik_format_invalid" });
       return reply({ success: false, outcome: "invalid_nik", error: "The stored NIK must contain exactly 16 digits." }, 422);
@@ -177,20 +193,51 @@ Deno.serve(async (req: Request) => {
       tenantId, userId: auth.user.id, role: membership.role,
       localOrganizationId: patient.organization_id,
       satusehatOrganizationId: organization.satusehat_organization_id,
-      patientId, nik, clientId, clientSecret, authToken: authorization.slice(7)
+      patientId, nik, identity: localIdentity, clientId, clientSecret, authToken: authorization.slice(7)
     });
 
     if (action === "lookup") {
-      if (result.count === 0) {
-        await audit("not_found", "success", { match_count: 0, connection_id: connection.id });
-        return reply({ success: true, action, outcome: "not_found", match_count: 0, ihs_number: null, can_confirm_match: false });
+      const decision = result.reconciliation;
+      if (!decision || typeof decision.outcome !== "string") {
+        await audit("reconciliation_response_invalid", "failure", { match_count: result.count, connection_id: connection.id });
+        return reply({ success: false, outcome: "error", error: "MPI reconciliation returned an invalid decision." }, 502);
       }
-      if (result.count !== 1 || result.ihsNumbers.length !== 1) {
-        await audit("manual_review", "blocked", { match_count: result.count, distinct_ihs_count: result.ihsNumbers.length, connection_id: connection.id });
-        return reply({ success: true, action, outcome: "manual_review", match_count: result.count, ihs_number: null, can_confirm_match: false });
+      if (decision.outcome === "auto_selected" && typeof decision.ihs_number === "string" &&
+          typeof decision.selected_patient_reference === "string") {
+        diagnosticStage = "automatic_ihs_link";
+        const { data: linked, error: linkError } = await admin.rpc("auto_link_satusehat_patient_ihs", {
+          p_tenant_id: tenantId, p_patient_id: patientId, p_organization_id: patient.organization_id,
+          p_connection_id: connection.id, p_ihs_number: decision.ihs_number, p_actor_user_id: auth.user.id,
+          p_selected_patient_reference: decision.selected_patient_reference,
+          p_candidate_results: { match_count: decision.match_count, reason: decision.reason, patient_references: decision.patient_references }
+        });
+        if (linkError || !linked?.success) {
+          await audit("automatic_ihs_link_failed", "failure", { reason: "atomic_auto_link_rpc_failed", connection_id: connection.id });
+          return reply({ success: false, outcome: "error", error: "Automatic IHS linking failed safely. No success is reported." }, 409);
+        }
+        return reply({ success: true, action, outcome: "linked", match_count: decision.match_count,
+          ihs_number: decision.ihs_number, selected_patient_reference: decision.selected_patient_reference,
+          verification_status: "verified", confirmation_method: "automatic" });
       }
-      await audit("match_found", "success", { match_count: 1, connection_id: connection.id });
-      return reply({ success: true, action, outcome: "match_found", match_count: 1, ihs_number: result.ihsNumbers[0], can_confirm_match: true });
+      if (decision.outcome === "identity_conflict" || decision.outcome === "manual_review") {
+        const status = decision.outcome === "identity_conflict" ? "multiple_matches" : "human_review";
+        await admin.from("patient_identity_matches").insert({
+          tenant_id: tenantId, patient_id: patientId, matching_service: "satusehat_mpi_auto_reconcile",
+          request_reference: null, match_status: status, matched_ihs_number: null,
+          candidate_results: { decision: decision.outcome, reason: decision.reason,
+            match_count: decision.match_count, patient_references: decision.patient_references ?? [] }
+        });
+        await audit(decision.outcome === "identity_conflict" ? "duplicate_ihs_conflict" : "manual_review",
+          "blocked", { match_count: decision.match_count, reason: decision.reason, connection_id: connection.id });
+        return reply({ success: true, action, outcome: decision.outcome, match_count: decision.match_count,
+          reason: decision.reason, patient_references: decision.patient_references ?? [], ihs_number: null, can_confirm_match: false });
+      }
+      if (decision.outcome === "no_ihs_found") {
+        await audit("no_ihs_found", "success", { match_count: decision.match_count, reason: decision.reason, connection_id: connection.id });
+        return reply({ success: true, action, outcome: "no_ihs_found", match_count: decision.match_count, ihs_number: null, can_confirm_match: false });
+      }
+      await audit("mpi_reconciliation_blocked", "blocked", { match_count: decision.match_count, reason: decision.reason, connection_id: connection.id });
+      return reply({ success: true, action, outcome: "manual_review", match_count: decision.match_count, reason: decision.reason, ihs_number: null, can_confirm_match: false });
     }
 
     const selectedIhs = String(input.ihs_number ?? "").trim();
