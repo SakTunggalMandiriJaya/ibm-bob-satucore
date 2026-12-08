@@ -222,12 +222,13 @@ Deno.serve(async (req: Request) => {
       }
       if (decision.outcome === "identity_conflict" || decision.outcome === "manual_review") {
         const status = decision.outcome === "identity_conflict" ? "multiple_matches" : "human_review";
-        await admin.from("patient_identity_matches").insert({
+        const { error: matchInsertError } = await admin.from("patient_identity_matches").insert({
           tenant_id: tenantId, patient_id: patientId, matching_service: "satusehat_mpi_auto_reconcile",
           request_reference: null, match_status: status, matched_ihs_number: null,
           candidate_results: { decision: decision.outcome, reason: decision.reason,
             match_count: decision.match_count, patient_references: decision.patient_references ?? [] }
         });
+        if (matchInsertError) throw new Error("MPI identity conflict persistence failed.");
         await audit(decision.outcome === "identity_conflict" ? "duplicate_ihs_conflict" : "manual_review",
           "blocked", { match_count: decision.match_count, reason: decision.reason, connection_id: connection.id });
         return reply({ success: true, action, outcome: decision.outcome, match_count: decision.match_count,
