@@ -1,5 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { classifyPatientSearch } from "./policy.ts";
+import { classifyPatientSearch, isConfirmableIhsSelection } from "./policy.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const NIK_SYSTEM = "https://fhir.kemkes.go.id/id/nik";
@@ -200,8 +200,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const selectedIhs = String(input.ihs_number ?? "").trim();
-    if (!/^[A-Za-z0-9]{1,64}$/.test(selectedIhs) || result.count < 1 ||
-        result.ihsNumbers.length !== 1 || result.ihsNumbers[0] !== selectedIhs) {
+    if (!isConfirmableIhsSelection(result.count, result.ihsNumbers, selectedIhs)) {
       await audit("confirmation_result_mismatch", "blocked", { reason: "selected_ihs_not_unique_current_mpi_result", connection_id: connection.id });
       return reply({ success: false, stage: "confirmation", error: "The selected IHS is not the unique current MPI result. Run lookup again and review the result." }, 409);
     }
