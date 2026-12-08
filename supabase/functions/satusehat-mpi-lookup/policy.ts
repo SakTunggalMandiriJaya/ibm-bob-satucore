@@ -26,3 +26,7 @@ export function classifyPatientSearch(total: number, ihsNumbers: string[]) {
   if (total === 1) return "match_found" as const;
   return "manual_review" as const;
 }
+
+export function isConfirmableIhsSelection(total: number, ihsNumbers: string[], selectedIhs: string): boolean {
+  return /^[A-Za-z0-9]{1,64}$/.test(selectedIhs) && total >= 1 && ihsNumbers.length === 1 && ihsNumbers[0] === selectedIhs;
+}
