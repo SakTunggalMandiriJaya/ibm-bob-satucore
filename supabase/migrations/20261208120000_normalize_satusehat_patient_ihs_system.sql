@@ -1,9 +1,9 @@
--- Normalize a confirmed MPI IHS number to the SATUSEHAT Patient identifier system.
--- MPI search responses use https://fhir.kemkes.go.id/id/ihs-number.
--- Patient resources submitted to SATUSEHAT use
--- https://fhir.kemkes.go.id/id/patient-ihs-number.
--- This migration is additive/reversible at the data level; it does not rewrite
--- existing identifiers or delete legacy rows.
+-- Keep the official SATUSEHAT IHS identifier system unchanged.
+-- Current MPI documentation and Patient resource examples use:
+-- https://fhir.kemkes.go.id/id/ihs-number
+-- This migration intentionally does not rewrite identifiers to a different URI.
+-- It reasserts the atomic confirmation RPC while adding explicit source/target
+-- metadata to the audit record and response.
 
 create or replace function public.confirm_satusehat_patient_ihs(
   p_tenant_id uuid,
@@ -27,8 +27,7 @@ begin
   end if;
 
   if not exists (
-    select 1
-    from public.tenant_members tm
+    select 1 from public.tenant_members tm
     where tm.tenant_id = p_tenant_id
       and tm.user_id = p_actor_user_id
       and tm.status = 'active'
@@ -44,14 +43,12 @@ begin
     and p.organization_id = p_organization_id
     and p.active = true
   for update;
-
   if not found then
     raise exception 'Active Patient not found in the requested tenant and Organization';
   end if;
 
   if not exists (
-    select 1
-    from public.satusehat_connections c
+    select 1 from public.satusehat_connections c
     where c.id = p_connection_id
       and c.tenant_id = p_tenant_id
       and c.organization_id = p_organization_id
@@ -61,13 +58,10 @@ begin
     raise exception 'A tested Sandbox connection for the Patient Organization is required';
   end if;
 
-  -- Canonical identifier for Patient resources submitted to SATUSEHAT.
-  -- The MPI search response identifier system is intentionally not persisted
-  -- as the outbound Patient identifier system.
   select pi.* into v_existing
   from public.patient_identifiers pi
   where pi.tenant_id = p_tenant_id
-    and pi.system = 'https://fhir.kemkes.go.id/id/patient-ihs-number'
+    and pi.system = 'https://fhir.kemkes.go.id/id/ihs-number'
     and pi.value = p_ihs_number
   for update;
 
@@ -86,7 +80,7 @@ begin
       assigner, is_primary, verification_status
     ) values (
       p_tenant_id, p_patient_id,
-      'https://fhir.kemkes.go.id/id/patient-ihs-number',
+      'https://fhir.kemkes.go.id/id/ihs-number',
       p_ihs_number, 'IHS', 'SATUSEHAT MPI', false, 'verified'
     );
   end if;
@@ -102,8 +96,7 @@ begin
       'event', 'ihs_linked',
       'connection_id', p_connection_id,
       'confirmation_method', 'fresh_mpi_lookup_and_explicit_user_confirmation',
-      'mpi_response_ihs_system', 'https://fhir.kemkes.go.id/id/ihs-number',
-      'patient_identifier_system', 'https://fhir.kemkes.go.id/id/patient-ihs-number'
+      'ihs_identifier_system', 'https://fhir.kemkes.go.id/id/ihs-number'
     )
   );
 
@@ -112,7 +105,7 @@ begin
     'outcome', 'linked',
     'patient_id', p_patient_id,
     'verification_status', 'verified',
-    'identifier_system', 'https://fhir.kemkes.go.id/id/patient-ihs-number'
+    'identifier_system', 'https://fhir.kemkes.go.id/id/ihs-number'
   );
 end;
 $$;
