@@ -114,9 +114,10 @@ class BundleTests(unittest.TestCase):
         return mpi._read_bundle(io.BytesIO(json.dumps(body).encode()))
 
     def test_zero_matches(self):
-        count, ihs, diagnostics = self.read({"resourceType": "Bundle", "total": 0, "entry": []})
+        count, ihs, diagnostics, patients = self.read({"resourceType": "Bundle", "total": 0, "entry": []})
         self.assertEqual((count, ihs), (0, []))
         self.assertEqual(diagnostics["resource_count"], 0)
+        self.assertEqual(patients, [])
 
     def test_one_official_ihs(self):
         body = {"resourceType": "Bundle", "total": 1, "entry": [{
@@ -128,6 +129,7 @@ class BundleTests(unittest.TestCase):
         count, ihs, diagnostics = self.read(body)
         self.assertEqual((count, ihs), (1, ["P123"]))
         self.assertEqual(diagnostics["distinct_ihs_hash_count"], 1)
+        self.assertEqual(len(patients), 1)
 
     def test_duplicate_ihs_values_are_deduplicated(self):
         identifier = {"system": "https://fhir.kemkes.go.id/id/ihs-number", "use": "official", "value": "P123"}
@@ -139,6 +141,7 @@ class BundleTests(unittest.TestCase):
         self.assertEqual((count, ihs), (2, ["P123"]))
         self.assertEqual(diagnostics["distinct_ihs_hash_count"], 1)
         self.assertEqual(diagnostics["distinct_resource_id_count"], 0)
+        self.assertEqual(len(patients), 2)
         self.assertNotIn("P123", json.dumps(diagnostics))
 
     def test_multiple_distinct_ihs_values(self):
@@ -153,6 +156,7 @@ class BundleTests(unittest.TestCase):
         count, ihs, diagnostics = self.read(body)
         self.assertEqual((count, ihs), (2, ["P1", "P2"]))
         self.assertEqual(diagnostics["distinct_ihs_hash_count"], 2)
+        self.assertEqual(len(patients), 2)
         self.assertNotIn("P1", json.dumps(diagnostics))
         self.assertNotIn("P2", json.dumps(diagnostics))
 
