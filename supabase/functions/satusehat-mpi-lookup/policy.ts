@@ -21,6 +21,8 @@ export function extractIhsNumbers(bundle: any): string[] {
 
 export function classifyPatientSearch(total: number, ihsNumbers: string[]) {
   if (total === 0) return "not_found" as const;
-  if (total !== 1 || ihsNumbers.length !== 1) return "manual_review" as const;
-  return "match_found" as const;
+  if (ihsNumbers.length !== 1) return "manual_review" as const;
+  if (total > 1) return "duplicate_records_same_ihs" as const;
+  if (total === 1) return "match_found" as const;
+  return "manual_review" as const;
 }
