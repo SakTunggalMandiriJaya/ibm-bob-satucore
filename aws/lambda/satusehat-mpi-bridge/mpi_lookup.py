@@ -133,7 +133,12 @@ def _read_bundle(response):
                 and identifier["value"].strip()):
                 ihs.add(identifier["value"].strip())
     total = body.get("total")
-    count = total if isinstance(total, int) and not isinstance(total, bool) and total >= 0 else len(body["entry"])
+    if total is not None:
+        if not isinstance(total, int) or isinstance(total, bool) or total < len(body["entry"]):
+            raise ValueError("Inconsistent MPI Bundle total")
+        count = total
+    else:
+        count = len(body["entry"])
     return count, sorted(ihs)
 
 
