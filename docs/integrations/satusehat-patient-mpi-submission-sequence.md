@@ -166,3 +166,33 @@ RLS is enabled through tenant/role policies on the identity-match, identifier, a
 6. The existing live connection table has both local `organization_id` and facility credential references. Resolve the Patient's owning facility and require exactly one matching tested connection; do not broaden to an arbitrary tenant-wide connection.
 
 This schema evidence narrows the implementation design, but it does not yet prove the live MPI decision rows are populated correctly or that their write path is secure. Those must be traced before the create gate is implemented.
+
+
+## Patient AWS bridge implementation checkpoint (2026-12-08)
+
+### IMPLEMENTED IN BRANCH — not deployed
+
+- `aws/lambda/satusehat-patient-create-bridge/patient_create.py`: AWS-only OAuth2 + MPI final recheck + FHIR Patient POST. It independently validates the signed assertion, facility context, payload hash, NIK identifier and required Patient fields; credentials are resolved from Secrets Manager. It blocks Patient POST if MPI returns any match, ambiguous/incomplete results, pagination, malformed data or transport failure.
+- `supabase/functions/satusehat-patient-submit/index.ts`: replaces direct SATUSEHAT OAuth/FHIR calls with the AWS API Gateway bridge; preserves Supabase authentication, active tenant role, exact resource approval, payload hash, facility scope, idempotency claim, transaction/audit and reconciliation. It requires a fresh tenant/Patient-scoped MPI `no_match` record (maximum age 15 minutes), no existing local IHS identifier and one tested connection for the Patient's owning facility.
+- `supabase/functions/satusehat-mpi-lookup/index.ts`: persists successful lookup decisions in `patient_identity_matches` with `matching_service=satusehat_mpi`; audit is persisted before the decision row, so an audit failure cannot create a usable no-match gate. Match/ambiguous states cannot authorize Create Patient.
+- `supabase/functions/satusehat-patient-submit/policy.ts`: deterministic freshness/status gate; unit tests cover fresh, stale, future, matched, ambiguous, wrong-service, invalid timestamp and missing-decision cases.
+- `aws/lambda/satusehat-mpi-authorizer/authorizer.py`: supports the `submitter` role needed by the dedicated Patient-create route.
+- `docs/integrations/satusehat-aws-patient-create-bridge.md`: request/response contract, required AWS config, least-privilege policy and deployment sequence.
+
+### CI evidence
+
+- **VERIFIED:** GitHub Actions run [47961792454](https://github.com/SakTunggalMandiriJaya/ibm-bob-satucore/actions/runs/47961792454) completed successfully. MPI bridge Python tests, Patient-create bridge Python tests, Patient submit Edge Function type-check, MPI lookup Edge Function type-check and MPI policy tests all passed.
+- **VERIFIED:** GitHub Actions run [47961907849](https://github.com/SakTunggalMandiriJaya/ibm-bob-satucore/actions/runs/47961907849) completed successfully for the new deterministic Patient-create MPI gate policy test file.
+- A later run is validating the integrated MPI policy import and updated workflow; confirm its final result before treating the branch as fully green.
+- These are automated branch tests, not actual AWS/SATUSEHAT Sandbox integration evidence.
+
+### Live infrastructure and remaining deployment gates
+
+- **VERIFIED:** Existing Lambda `satucore-satusehat-sandbox-patient-bridge` and IAM role `SATUCORE-SATUSEHAT-PatientBridgeRole` exist. The existing Lambda has no API Gateway integration/route in the inspected API. It was not overwritten; its deployed package source has not yet been reconciled with the new branch implementation.
+- **VERIFIED:** Existing Patient Bridge role currently reads only the TenantA/TenantB Sandbox Secrets Manager secrets and writes to the SATUCORE sandbox Lambda log-group namespace. It does not yet have access to a dedicated Patient-create assertion secret.
+- **VERIFIED:** API Gateway API `vpwt4mhknc` has no `POST /patient-create` route; stage `$default` has `AutoDeploy=false`.
+- **BLOCKED / NOT DEPLOYED:** Dedicated Patient-create HMAC secret, Lambda function/package, execution-role permission, dedicated Lambda authorizer, API integration/route, Lambda invoke permissions and explicit API deployment remain to be configured under an approved deployment window.
+- **NOT DEPLOYED:** Supabase Edge Function `satusehat-patient-submit` remains live version 13. No Edge Function, database migration, IAM policy, Lambda, API route, API stage, secret or live database record was changed.
+- **NOT VERIFIED:** Real synthetic Sandbox MPI recheck, Patient POST, remote Patient ID/IHS persistence, concurrency behavior against live Supabase, cross-tenant negative runtime tests and end-to-end reconciliation.
+
+The branch implementation is not a claim of live integration. Do not enable the new Edge Function until the AWS route, authorizer, secret and Lambda are deployed and verified.
