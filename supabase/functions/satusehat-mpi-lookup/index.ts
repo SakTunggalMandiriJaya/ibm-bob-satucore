@@ -226,13 +226,13 @@ Deno.serve(async (req: Request) => {
           tenant_id: tenantId, patient_id: patientId, matching_service: "satusehat_mpi_auto_reconcile",
           request_reference: null, match_status: status, matched_ihs_number: null,
           candidate_results: { decision: decision.outcome, reason: decision.reason,
-            match_count: decision.match_count, patient_references: decision.patient_references ?? [] }
+            match_count: decision.match_count, distinct_ihs_count: decision.distinct_ihs_count ?? null, patient_references: decision.patient_references ?? [] }
         });
         if (matchInsertError) throw new Error("MPI identity conflict persistence failed.");
         await audit(decision.outcome === "identity_conflict" ? "duplicate_ihs_conflict" : "manual_review",
           "blocked", { match_count: decision.match_count, reason: decision.reason, connection_id: connection.id });
         return reply({ success: true, action, outcome: decision.outcome, match_count: decision.match_count,
-          reason: decision.reason, patient_references: decision.patient_references ?? [], ihs_number: null, can_confirm_match: false });
+          reason: decision.reason, distinct_ihs_count: decision.distinct_ihs_count ?? null, patient_references: decision.patient_references ?? [], ihs_number: null, can_confirm_match: false });
       }
       if (decision.outcome === "no_ihs_found") {
         await audit("no_ihs_found", "success", { match_count: decision.match_count, reason: decision.reason, connection_id: connection.id });
