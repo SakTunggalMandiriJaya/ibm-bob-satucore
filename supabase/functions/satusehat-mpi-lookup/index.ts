@@ -1,8 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BASE = "https://api-satusehat-stg.dto.kemkes.go.id";
-const FHIR = `${BASE}/fhir-r4/v1`;
 const NIK_SYSTEM = "https://fhir.kemkes.go.id/id/nik";
 const SOURCE_NIK_SYSTEM = "urn:satucore:source-nik";
 const MPI_IHS_SYSTEM = "https://fhir.kemkes.go.id/id/ihs-number";
@@ -12,81 +10,65 @@ const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
   "Access-Control-Allow-Headers": "authorization, apikey, x-client-info, content-type, x-supabase-api-version",
-  "Access-Control-Max-Age": "86400",
-  "Vary": "Origin"
+  "Access-Control-Max-Age": "86400", "Vary": "Origin"
 };
-const reply = (body: unknown, status = 200) =>
-  Response.json(body, { status, headers: { ...CORS, "Cache-Control": "no-store", Pragma: "no-cache" } });
+const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { ...CORS, "Cache-Control": "no-store", Pragma: "no-cache" } });
 const isUuid = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
-
 class DiagnosticError extends Error { constructor(readonly category: string, readonly providerHttpStatus?: number) { super(category); } }
-
-async function getSandboxToken(clientId: string, clientSecret: string, diagnosticId: string) {
-  const formBody = new URLSearchParams({ client_id: clientId, client_secret: clientSecret }).toString();
-  const requestHeaders = {
-    "Content-Type": "application/x-www-form-urlencoded",
-    Accept: "application/json"
-  };
-  console.info(JSON.stringify({
-    event: "satusehat_oauth_request_diagnostic",
-    diagnostic_id: diagnosticId,
-    method: "POST",
-    host: "api-satusehat-stg.dto.kemkes.go.id",
-    path: "/oauth2/v1/accesstoken",
-    content_type: requestHeaders["Content-Type"],
-    accept: requestHeaders.Accept,
-    explicit_user_agent_set: false,
-    client_id_contains_tilde: clientId.includes("~"),
-    client_id_contains_asterisk: clientId.includes("*"),
-    client_secret_contains_tilde: clientSecret.includes("~"),
-    client_secret_contains_asterisk: clientSecret.includes("*"),
-    client_id_length: clientId.length,
-    client_secret_length: clientSecret.length,
-    encoded_body_bytes: new TextEncoder().encode(formBody).length
-  }));
-  const response = await fetch(`${BASE}/oauth2/v1/accesstoken?grant_type=client_credentials`, {
-    method: "POST",
-    headers: requestHeaders,
-    body: formBody,
-    redirect: "error",
-    signal: AbortSignal.timeout(20000)
-  });
-  console.info(JSON.stringify({
-    event: "satusehat_oauth_response_diagnostic",
-    diagnostic_id: diagnosticId,
-    http_status: response.status,
-    content_type: response.headers.get("content-type"),
-    ok: response.ok
-  }));
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new DiagnosticError("oauth_http_error", response.status);
-  if (typeof body.access_token !== "string") throw new DiagnosticError("oauth_invalid_response", response.status);
-  return body.access_token as string;
+const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+async function sha256Hex(value: string) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
+  return [...digest].map((v) => v.toString(16).padStart(2, "0")).join("");
 }
-
-async function searchPatientByNik(nik: string, token: string) {
-  const query = new URLSearchParams({ identifier: `${NIK_SYSTEM}|${nik}` });
-  const response = await fetch(`${FHIR}/Patient?${query.toString()}`, {
-    method: "GET",
-    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-    redirect: "error",
-    signal: AbortSignal.timeout(20000)
+async function signBridgeAssertion(claims: Record<string, unknown>, secret: string) {
+  if (new TextEncoder().encode(secret).length < 32) throw new DiagnosticError("bridge_assertion_secret_invalid");
+  const head = b64url(new TextEncoder().encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
+  const body = b64url(new TextEncoder().encode(JSON.stringify(claims)));
+  const input = head + "." + body;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(input)));
+  return input + "." + b64url(signature);
+}
+async function callAwsMpiBridge(args: {
+  tenantId: string; userId: string; role: string; localOrganizationId: string;
+  satusehatOrganizationId: string; patientId: string; nik: string; clientId: string;
+  clientSecret: string; authToken: string;
+}) {
+  const endpoint = Deno.env.get("SATUSEHAT_AWS_MPI_LOOKUP_URL");
+  const secret = Deno.env.get("SATUSEHAT_MPI_BRIDGE_ASSERTION_SECRET");
+  if (!endpoint || !secret) throw new DiagnosticError("aws_mpi_bridge_not_configured");
+  let url: URL;
+  try { url = new URL(endpoint); } catch { throw new DiagnosticError("aws_mpi_bridge_url_invalid"); }
+  if (url.protocol !== "https:" || url.pathname.replace(/\/$/, "") !== "/mpi-lookup") throw new DiagnosticError("aws_mpi_bridge_url_invalid");
+  const now = Math.floor(Date.now() / 1000);
+  const assertion = await signBridgeAssertion({
+    iss: "satucore-mpi-lookup", aud: "satucore-mpi-lookup-bridge", purpose: "mpi_lookup",
+    sub: args.userId, tenant_id: args.tenantId, role: args.role,
+    organization_id: args.localOrganizationId, satusehat_organization_id: args.satusehatOrganizationId,
+    patient_id: args.patientId, nik_hash: await sha256Hex(args.nik),
+    credential_fingerprint: await sha256Hex(args.clientId + ":" + args.clientSecret),
+    iat: now, exp: now + 60
+  }, secret);
+  const response = await fetch(url.toString(), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json", Accept: "application/json",
+      Authorization: "Bearer " + args.authToken,
+      "X-Satucore-Tenant-Id": args.tenantId,
+      "X-Satucore-Local-Organization-Id": args.localOrganizationId,
+      "X-Satucore-Organization-Id": args.satusehatOrganizationId,
+      "X-Satucore-Bridge-Assertion": assertion
+    },
+    body: JSON.stringify({ operation: "mpi_lookup", patient_id: args.patientId, nik: args.nik }),
+    redirect: "error", signal: AbortSignal.timeout(25000)
   });
-  const body = await response.json().catch(() => null);
-  if (!response.ok) throw new DiagnosticError("mpi_http_error", response.status);
-  if (!body || body.resourceType !== "Bundle" || !Array.isArray(body.entry)) throw new DiagnosticError("mpi_invalid_response", response.status);
-  const ihsNumbers = new Set<string>();
-  for (const entry of body.entry) {
-    const patient = entry?.resource;
-    if (patient?.resourceType !== "Patient" || !Array.isArray(patient.identifier)) continue;
-    for (const identifier of patient.identifier) {
-      if (identifier?.system === MPI_IHS_SYSTEM && identifier?.use === "official" &&
-          typeof identifier.value === "string" && identifier.value.trim()) {
-        ihsNumbers.add(identifier.value.trim());
-      }
-    }
+  const result = await response.json().catch(() => null);
+  if (!response.ok) throw new DiagnosticError("aws_mpi_bridge_http_error", response.status);
+  if (!result || result.success !== true || !Number.isInteger(result.match_count) ||
+      !Array.isArray(result.ihs_numbers) || result.ihs_numbers.some((v: unknown) => typeof v !== "string")) {
+    throw new DiagnosticError("aws_mpi_bridge_invalid_response", response.status);
   }
-  return { count: Number.isInteger(body.total) ? body.total : body.entry.length, ihsNumbers: [...ihsNumbers] };
+  return { count: result.match_count as number, ihsNumbers: result.ihs_numbers as string[] };
 }
 
 Deno.serve(async (req: Request) => {
@@ -190,25 +172,33 @@ Deno.serve(async (req: Request) => {
     diagnosticStage = "audit_start";
     await audit(action === "lookup" ? "mpi_lookup_started" : "mpi_confirmation_started", "pending", { connection_id: connection.id, nik_source: selectedNikRows[0].system });
     diagnosticStage = "oauth";
-    const token = await getSandboxToken(clientId, clientSecret, diagnosticId);
-    diagnosticStage = "mpi_search";
-    const result = await searchPatientByNik(nik, token);
+    diagnosticStage = "aws_mpi_bridge";
+    const result = await callAwsMpiBridge({
+      tenantId, userId: auth.user.id, role: membership.role,
+      localOrganizationId: patient.organization_id,
+      satusehatOrganizationId: organization.satusehat_organization_id,
+      patientId, nik, clientId, clientSecret, authToken: authorization.slice(7)
+    });
 
     if (action === "lookup") {
       if (result.count === 0) {
         await audit("not_found", "success", { match_count: 0, connection_id: connection.id });
         return reply({ success: true, action, outcome: "not_found", match_count: 0, ihs_number: null, can_confirm_match: false });
       }
-      if (result.count !== 1 || result.ihsNumbers.length !== 1) {
+      if (result.ihsNumbers.length !== 1) {
         await audit("manual_review", "blocked", { match_count: result.count, distinct_ihs_count: result.ihsNumbers.length, connection_id: connection.id });
         return reply({ success: true, action, outcome: "manual_review", match_count: result.count, ihs_number: null, can_confirm_match: false });
+      }
+      if (result.count > 1) {
+        await audit("duplicate_records_same_ihs", "blocked", { match_count: result.count, distinct_ihs_count: 1, connection_id: connection.id });
+        return reply({ success: true, action, outcome: "duplicate_records_same_ihs", match_count: result.count, ihs_number: result.ihsNumbers[0], can_confirm_match: true, requires_human_confirmation: true });
       }
       await audit("match_found", "success", { match_count: 1, connection_id: connection.id });
       return reply({ success: true, action, outcome: "match_found", match_count: 1, ihs_number: result.ihsNumbers[0], can_confirm_match: true });
     }
 
     const selectedIhs = String(input.ihs_number ?? "").trim();
-    if (!/^[A-Za-z0-9]{1,64}$/.test(selectedIhs) || result.count !== 1 ||
+    if (!/^[A-Za-z0-9]{1,64}$/.test(selectedIhs) || result.count < 1 ||
         result.ihsNumbers.length !== 1 || result.ihsNumbers[0] !== selectedIhs) {
       await audit("confirmation_result_mismatch", "blocked", { reason: "selected_ihs_not_unique_current_mpi_result", connection_id: connection.id });
       return reply({ success: false, stage: "confirmation", error: "The selected IHS is not the unique current MPI result. Run lookup again and review the result." }, 409);
