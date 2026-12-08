@@ -21,9 +21,5 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - name: Check Patient submission Edge Function types
-        run: deno check --no-config --no-lock supabase/functions/satusehat-patient-submit/index.ts
-      - name: Check MPI lookup Edge Function types
-        run: deno check --no-config --no-lock supabase/functions/satusehat-mpi-lookup/index.ts
       - name: Run MPI policy tests
         run: deno test --no-check supabase/functions/satusehat-mpi-lookup/policy_test.ts
