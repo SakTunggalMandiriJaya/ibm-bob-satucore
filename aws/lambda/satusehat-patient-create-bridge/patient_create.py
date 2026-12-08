@@ -181,6 +181,22 @@ def _read_provider_json(response, limit=1048576):
         raise ValueError("Provider response is not an object")
     return parsed
 
+def _read_mpi_count(response):
+    body = _read_provider_json(response, 2_000_000)
+    if body.get("resourceType") != "Bundle" or not isinstance(body.get("entry"), list):
+        raise ValueError("Invalid MPI Bundle")
+    links = body.get("link", [])
+    if not isinstance(links, list) or any(isinstance(item, dict) and item.get("relation") == "next" for item in links):
+        raise ValueError("Paginated MPI result is not accepted")
+    for entry in body["entry"]:
+        patient = entry.get("resource") if isinstance(entry, dict) else None
+        if not isinstance(patient, dict) or patient.get("resourceType") != "Patient":
+            raise ValueError("MPI result contains a non-Patient entry")
+    total = body.get("total", len(body["entry"]))
+    if not isinstance(total, int) or isinstance(total, bool) or total != len(body["entry"]):
+        raise ValueError("Incomplete or inconsistent MPI Bundle")
+    return total
+
 
 def _post(url, data, headers, timeout):
     request = urllib.request.Request(url, data=data, headers=headers, method="POST")
@@ -247,6 +263,21 @@ def lambda_handler(event, context):
         token_status, token = _post(TOKEN_URL, token_data, {"content-type": "application/x-www-form-urlencoded", "accept": "application/json"}, 10)
         if not 200 <= token_status < 300 or not isinstance(token, dict) or not isinstance(token.get("access_token"), str):
             return _response(502, {"success": False, "stage": "oauth", "upstream_status": token_status, "error": "SATUSEHAT Sandbox OAuth2 failed; Patient was not submitted"})
+        stage = "mpi_recheck"
+        mpi_query = urllib.parse.urlencode({"identifier": NIK_SYSTEM + "|" + nik})
+        mpi_request = urllib.request.Request(FHIR_PATIENT_URL + "?" + mpi_query,
+            headers={"authorization": "Bearer " + token["access_token"], "accept": "application/fhir+json"}, method="GET")
+        try:
+            with urllib.request.urlopen(mpi_request, timeout=18) as mpi_response:
+                mpi_count = _read_mpi_count(mpi_response)
+        except urllib.error.HTTPError as exc:
+            return _response(502, {"success": False, "stage": "mpi_recheck", "upstream_status": exc.code,
+                "error": "SATUSEHAT MPI recheck failed. Patient creation was not attempted."})
+        if mpi_count != 0:
+            return _response(409, {"success": False, "stage": "mpi_recheck",
+                "outcome": "match_found" if mpi_count == 1 else "manual_review",
+                "match_count": mpi_count,
+                "error": "SATUSEHAT MPI returned a Patient during the final recheck. Patient creation was blocked."})
         stage = "patient_post"
         request = urllib.request.Request(FHIR_PATIENT_URL, data=json.dumps(patient, separators=(",", ":")).encode("utf-8"),
             headers={"authorization": "Bearer " + token["access_token"], "content-type": "application/fhir+json", "accept": "application/fhir+json"}, method="POST")
