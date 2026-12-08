@@ -1,0 +1,173 @@
+import base64
+import hashlib
+import hmac
+import importlib.util
+import json
+import pathlib
+import sys
+import types
+import unittest
+from unittest import mock
+
+fake_boto3 = types.ModuleType("boto3")
+fake_boto3.client = lambda *_args, **_kwargs: object()
+sys.modules.setdefault("boto3", fake_boto3)
+
+MODULE_PATH = pathlib.Path(__file__).with_name("patient_create.py")
+spec = importlib.util.spec_from_file_location("patient_create", MODULE_PATH)
+bridge = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bridge)
+
+
+def b64(value):
+    return base64.urlsafe_b64encode(value).decode().rstrip("=")
+
+
+def signed(secret, claims):
+    head = b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
+    body = b64(json.dumps(claims).encode())
+    message = (head + "." + body).encode()
+    sig = hmac.new(secret.encode(), message, hashlib.sha256).digest()
+    return head + "." + body + "." + b64(sig)
+
+
+def patient_payload():
+    return {
+        "resourceType": "Patient",
+        "identifier": [{"system": bridge.NIK_SYSTEM, "use": "official", "value": "1234567890123456"}],
+        "name": [{"use": "official", "text": "SYNTHETIC TEST PATIENT"}],
+        "birthDate": "1990-01-02",
+        "gender": "female",
+        "address": [{
+            "use": "home", "line": ["Jalan Contoh"], "city": "KOTA CONTOH",
+            "postalCode": "12345", "country": "ID",
+            "extension": [{
+                "url": "https://fhir.kemkes.go.id/r4/StructureDefinition/administrativeCode",
+                "extension": [
+                    {"url": "province", "valueCode": "31"},
+                    {"url": "city", "valueCode": "71"},
+                    {"url": "district", "valueCode": "01"},
+                    {"url": "village", "valueCode": "1001"},
+                    {"url": "rt", "valueString": "001"},
+                    {"url": "rw", "valueString": "002"}
+                ]
+            }]
+        }]
+    }
+
+
+class PatientValidationTests(unittest.TestCase):
+    def test_valid_synthetic_patient(self):
+        self.assertEqual(bridge._validate_patient(patient_payload()), "1234567890123456")
+
+    def test_missing_official_nik_rejected(self):
+        patient = patient_payload()
+        patient["identifier"] = []
+        with self.assertRaises(ValueError):
+            bridge._validate_patient(patient)
+
+    def test_duplicate_official_nik_rejected(self):
+        patient = patient_payload()
+        patient["identifier"].append(patient["identifier"][0].copy())
+        with self.assertRaises(ValueError):
+            bridge._validate_patient(patient)
+
+    def test_missing_nested_address_extension_rejected(self):
+        patient = patient_payload()
+        patient["address"][0]["extension"] = []
+        with self.assertRaises(ValueError):
+            bridge._validate_patient(patient)
+
+    def test_invalid_calendar_birthdate_rejected(self):
+        patient = patient_payload()
+        patient["birthDate"] = "1990-99-99"
+        with self.assertRaises(ValueError):
+            bridge._validate_patient(patient)
+
+    def test_non_patient_resource_rejected(self):
+        with self.assertRaises(ValueError):
+            bridge._validate_patient({"resourceType": "Observation"})
+
+
+class AssertionTests(unittest.TestCase):
+    def setUp(self):
+        self.secret = "test-bridge-assertion-secret-long-enough"
+        self.now = 1_800_000_000
+        self.patient = patient_payload()
+        self.payload_hash = bridge._sha256(bridge._stable_json(self.patient))
+        self.claims = {
+            "iss": "satucore-patient-create", "aud": "satucore-patient-create-bridge",
+            "purpose": "patient_create", "sub": "user-1", "tenant_id": "tenant-1",
+            "role": "submitter", "organization_id": "org-1", "satusehat_organization_id": "sat-org-1",
+            "patient_id": "patient-1", "fhir_resource_id": "resource-1", "approval_id": "approval-1",
+            "transaction_id": "transaction-1", "idempotency_hash": bridge._sha256("idem-123456789012345"),
+            "payload_hash": self.payload_hash, "nik_hash": bridge._sha256("1234567890123456"),
+            "credential_fingerprint": bridge._sha256("client:secret"),
+            "iat": self.now, "exp": self.now + 60
+        }
+
+    def test_valid_assertion(self):
+        with mock.patch.object(bridge.time, "time", return_value=self.now + 1):
+            claims = bridge._verify_assertion(signed(self.secret, self.claims), self.secret)
+        self.assertEqual(claims["purpose"], "patient_create")
+
+    def test_expired_assertion_rejected(self):
+        with mock.patch.object(bridge.time, "time", return_value=self.now + 61):
+            with self.assertRaises(ValueError):
+                bridge._verify_assertion(signed(self.secret, self.claims), self.secret)
+
+    def test_wrong_purpose_rejected(self):
+        claims = dict(self.claims, purpose="mpi_lookup")
+        with mock.patch.object(bridge.time, "time", return_value=self.now + 1):
+            with self.assertRaises(ValueError):
+                bridge._verify_assertion(signed(self.secret, claims), self.secret)
+
+    def test_payload_tampering_changes_hash(self):
+        changed = dict(self.patient)
+        changed["gender"] = "male"
+        self.assertNotEqual(self.payload_hash, bridge._sha256(bridge._stable_json(changed)))
+
+    def test_cross_resource_assertion_is_bound(self):
+        claims = dict(self.claims, fhir_resource_id="other-resource")
+        with mock.patch.object(bridge.time, "time", return_value=self.now + 1):
+            verified = bridge._verify_assertion(signed(self.secret, claims), self.secret)
+        self.assertNotEqual(verified["fhir_resource_id"], "resource-1")
+
+
+class ResponseMinimizationTests(unittest.TestCase):
+    def test_extracts_only_remote_id_and_official_ihs(self):
+        body = {"resourceType": "Patient", "id": "P123", "identifier": [
+            {"system": bridge.IHS_SYSTEM, "use": "official", "value": "P123"},
+            {"system": bridge.NIK_SYSTEM, "use": "official", "value": "1234567890123456"}
+        ], "name": [{"text": "SHOULD NOT BE RETURNED"}]}
+        self.assertEqual(bridge._extract_remote_identity(body), ("P123", "P123"))
+
+    def test_missing_ihs_does_not_invent_one(self):
+        body = {"resourceType": "Patient", "id": "P123", "identifier": []}
+        self.assertEqual(bridge._extract_remote_identity(body), ("P123", None))
+
+    def test_missing_remote_id_requires_reconciliation(self):
+        body = {"resourceType": "Patient", "identifier": []}
+        self.assertEqual(bridge._extract_remote_identity(body), (None, None))
+
+
+class HandlerFailClosedTests(unittest.TestCase):
+    def test_missing_authorizer_context_rejected(self):
+        result = bridge.lambda_handler({"headers": {}, "body": "{}"}, None)
+        self.assertEqual(result["statusCode"], 403)
+
+    def test_invalid_request_shape_rejected_before_provider_call(self):
+        event = {
+            "headers": {"x-satucore-local-organization-id": "org-1",
+                        "x-satucore-organization-id": "sat-org-1",
+                        "x-satucore-bridge-assertion": "x.y.z"},
+            "requestContext": {"authorizer": {"lambda": {
+                "tenant_id": "tenant-1", "user_id": "user-1", "role": "submitter"}}},
+            "body": json.dumps({"operation": "patient_create"})
+        }
+        result = bridge.lambda_handler(event, None)
+        self.assertEqual(result["statusCode"], 400)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
