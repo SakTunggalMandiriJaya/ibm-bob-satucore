@@ -192,7 +192,7 @@ Deno.serve(async (req: Request) => {
         return reply({ success: true, action, outcome: classification, match_count: result.count, ihs_number: null, can_confirm_match: false });
       }
       if (classification === "duplicate_records_same_ihs") {
-        await audit("duplicate_records_same_ihs", "blocked", { match_count: result.count, distinct_ihs_count: 1, connection_id: connection.id });
+        await audit("duplicate_records_same_ihs", "pending", { match_count: result.count, distinct_ihs_count: 1, connection_id: connection.id, requires_human_confirmation: true });
         return reply({ success: true, action, outcome: classification, match_count: result.count, ihs_number: result.ihsNumbers[0], can_confirm_match: true, requires_human_confirmation: true });
       }
       await audit("match_found", "success", { match_count: 1, connection_id: connection.id });
