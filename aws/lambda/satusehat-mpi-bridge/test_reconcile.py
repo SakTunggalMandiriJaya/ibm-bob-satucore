@@ -40,6 +40,7 @@ class ReconciliationTests(unittest.TestCase):
         result = reconcile_candidates(LOCAL, [patient("a", ihs="P123"), patient("b", ihs="P456")])
         self.assertEqual(result["outcome"], "identity_conflict")
         self.assertEqual(result["reason"], "multiple_distinct_ihs")
+        self.assertEqual(result["distinct_ihs_count"], 2)
         self.assertIsNone(result["ihs_number"])
 
     def test_demographic_mismatch_blocks(self):
