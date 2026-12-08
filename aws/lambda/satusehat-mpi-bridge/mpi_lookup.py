@@ -27,9 +27,22 @@ def _response(status, payload):
 
 
 def _b64url_decode(value):
-    if not isinstance(value, str) or not value:
+    if (not isinstance(value, str) or not value
+        or not re.fullmatch(r"[A-Za-z0-9_-]+", value)
+        or len(value) % 4 == 1):
         raise ValueError("Invalid assertion")
-    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    padded = value + "=" * (-len(value) % 4)
+    try:
+        decoded = base64.b64decode(padded, altchars=b"-_", validate=True)
+    except Exception as exc:
+        raise ValueError("Invalid assertion") from exc
+    if _b64url_encode(decoded) != value:
+        raise ValueError("Invalid assertion")
+    return decoded
+
+
+def _b64url_encode(value):
+    return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
 
 
 def _read_assertion_secret():
@@ -87,7 +100,8 @@ def _verify_assertion(token, secret):
         raise ValueError("Invalid MPI assertion")
     header = json.loads(_b64url_decode(parts[0]).decode("utf-8"))
     claims = json.loads(_b64url_decode(parts[1]).decode("utf-8"))
-    if not isinstance(header, dict) or header.get("alg") != "HS256" or header.get("typ") != "JWT":
+    if (not isinstance(header, dict) or header.get("alg") != "HS256"
+        or header.get("typ") != "JWT" or not isinstance(claims, dict)):
         raise ValueError("Unsupported MPI assertion")
     signed = (parts[0] + "." + parts[1]).encode("ascii")
     expected = hmac.new(secret.encode("utf-8"), signed, hashlib.sha256).digest()
@@ -120,11 +134,16 @@ def _read_bundle(response):
     body = json.loads(raw.decode("utf-8"))
     if not isinstance(body, dict) or body.get("resourceType") != "Bundle" or not isinstance(body.get("entry"), list):
         raise ValueError("Invalid MPI Bundle")
+    links = body.get("link", [])
+    if not isinstance(links, list) or any(
+        isinstance(link, dict) and link.get("relation") == "next" for link in links
+    ):
+        raise ValueError("Paginated MPI Bundle is not accepted")
     ihs = set()
     for entry in body["entry"]:
         patient = entry.get("resource") if isinstance(entry, dict) else None
         if not isinstance(patient, dict) or patient.get("resourceType") != "Patient":
-            continue
+            raise ValueError("MPI Bundle contains a non-Patient entry")
         for identifier in patient.get("identifier", []):
             if (isinstance(identifier, dict)
                 and identifier.get("system") == "https://fhir.kemkes.go.id/id/ihs-number"
@@ -134,8 +153,9 @@ def _read_bundle(response):
                 ihs.add(identifier["value"].strip())
     total = body.get("total")
     if total is not None:
-        if not isinstance(total, int) or isinstance(total, bool) or total < len(body["entry"]):
-            raise ValueError("Inconsistent MPI Bundle total")
+        if (not isinstance(total, int) or isinstance(total, bool)
+            or total != len(body["entry"])):
+            raise ValueError("Incomplete or inconsistent MPI Bundle total")
         count = total
     else:
         count = len(body["entry"])
