@@ -112,10 +112,10 @@ def reconcile_candidates(local, patients):
             # Same NIK but contradictory populated demographics is a hard stop.
             return {"outcome": "identity_conflict", "reason": "demographic_conflict", "match_count": len(patients), "ihs_number": None, "patient_references": sorted(set(refs))}
         if all(present) and all(value is True for value in matches):
-            if patient.get("active") is not True:
+            if patient.get("active") is False:
                 continue
             if len(ihs_values) > 1:
-                return {"outcome": "identity_conflict", "reason": "multiple_ihs_on_one_resource", "match_count": len(patients), "ihs_number": None, "patient_references": sorted(set(refs))}
+                return {"outcome": "identity_conflict", "reason": "multiple_ihs_on_one_resource", "match_count": len(patients), "distinct_ihs_count": len(distinct_ihs), "ihs_number": None, "patient_references": sorted(set(refs))}
             eligible.append((next(iter(ihs_values), None), patient_id))
         else:
             compatible.append(patient_id)
@@ -123,7 +123,7 @@ def reconcile_candidates(local, patients):
     # Distinct IHS across all returned records is a conflict, even if only one
     # candidate otherwise appears complete.
     if len(distinct_ihs) > 1:
-        return {"outcome": "identity_conflict", "reason": "multiple_distinct_ihs", "match_count": len(patients), "ihs_number": None, "patient_references": sorted(set(refs))}
+        return {"outcome": "identity_conflict", "reason": "multiple_distinct_ihs", "match_count": len(patients), "distinct_ihs_count": len(distinct_ihs), "ihs_number": None, "patient_references": sorted(set(refs))}
     if not eligible:
         return {"outcome": "no_ihs_found", "reason": "no_fully_matching_active_record", "match_count": len(patients), "ihs_number": None, "patient_references": sorted(set(refs))}
     ihs_values = {item[0] for item in eligible if item[0]}
