@@ -32,4 +32,4 @@ jobs:
         run: python -m unittest -v test_authorizer.py
       - name: Run MPI bridge unit tests
         working-directory: aws/lambda/satusehat-mpi-bridge
-        run: python -m unittest -v test_mpi_lookup.py
+        run: python -m unittest -v test_mpi_lookup.py test_reconcile.py
