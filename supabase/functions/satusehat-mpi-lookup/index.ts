@@ -126,7 +126,7 @@ Deno.serve(async (req: Request) => {
       tenant_id: tenantId, actor_user_id: auth.user.id,
       action: action === "lookup" ? "satusehat.patient_mpi_lookup" : "satusehat.patient_mpi_match_confirmed",
       entity_type: "patient", entity_id: patientId, outcome,
-      metadata: { environment: "sandbox", event, ...metadata }
+      metadata: { environment: "sandbox", event, request_reference: diagnosticId, ...metadata }
     });
     if (error) throw new Error("Audit persistence failed.");
   };
@@ -216,17 +216,17 @@ Deno.serve(async (req: Request) => {
 
     if (action === "lookup") {
       if (result.count === 0) {
-        await persistMpiResult("no_match", 0, null);
         await audit("not_found", "success", { match_count: 0, connection_id: connection.id });
+        await persistMpiResult("no_match", 0, null);
         return reply({ success: true, action, outcome: "not_found", match_count: 0, ihs_number: null, can_confirm_match: false });
       }
       if (result.count !== 1 || result.ihsNumbers.length !== 1) {
-        await persistMpiResult(result.count > 1 ? "multiple_matches" : "human_review", result.count, null);
         await audit("manual_review", "blocked", { match_count: result.count, distinct_ihs_count: result.ihsNumbers.length, connection_id: connection.id });
+        await persistMpiResult(result.count > 1 ? "multiple_matches" : "human_review", result.count, null);
         return reply({ success: true, action, outcome: "manual_review", match_count: result.count, ihs_number: null, can_confirm_match: false });
       }
-      await persistMpiResult("matched", 1, result.ihsNumbers[0]);
       await audit("match_found", "success", { match_count: 1, connection_id: connection.id });
+      await persistMpiResult("matched", 1, result.ihsNumbers[0]);
       return reply({ success: true, action, outcome: "match_found", match_count: 1, ihs_number: result.ihsNumbers[0], can_confirm_match: true });
     }
 
