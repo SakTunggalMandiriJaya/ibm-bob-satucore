@@ -45,6 +45,7 @@ def valid_claims(now=1_800_000_000):
         "satusehat_organization_id": "sat-org-1",
         "patient_id": "patient-1",
         "nik_hash": hashlib.sha256(b"1234567890123456").hexdigest(),
+        "identity_hash": hashlib.sha256(b"test-identity").hexdigest(),
         "credential_fingerprint": hashlib.sha256(b"client:secret").hexdigest(),
         "iat": now,
         "exp": now + 60,
