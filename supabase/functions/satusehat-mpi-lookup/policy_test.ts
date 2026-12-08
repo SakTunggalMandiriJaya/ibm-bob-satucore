@@ -30,5 +30,7 @@ Deno.test("classifies zero, unique and ambiguous search results", () => {
   assertEquals(classifyPatientSearch(0, []), "not_found");
   assertEquals(classifyPatientSearch(1, ["P02280547535"]), "match_found");
   assertEquals(classifyPatientSearch(2, ["P02280547535", "P03647103112"]), "manual_review");
-  assertEquals(classifyPatientSearch(2, ["P02280547535"]), "manual_review");
+  assertEquals(classifyPatientSearch(2, ["P02280547535"]), "duplicate_records_same_ihs");
+  assertEquals(classifyPatientSearch(3, ["P02280547535"]), "duplicate_records_same_ihs");
+  assertEquals(classifyPatientSearch(2, []), "manual_review");
 });
