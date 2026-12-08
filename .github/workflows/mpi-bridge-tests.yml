@@ -1,0 +1,23 @@
+name: SATUCORE MPI bridge tests
+on:
+  push:
+    branches:
+      - fix/mpi-aws-egress
+  pull_request:
+    branches:
+      - main
+jobs:
+  mpi-bridge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Run AWS MPI bridge unit tests
+        run: python -m unittest discover -s aws/lambda/satusehat-mpi-bridge -p 'test_*.py' -v
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Run MPI policy tests
+        run: deno test --no-check supabase/functions/satusehat-mpi-lookup/policy_test.ts
