@@ -27,3 +27,5 @@ jobs:
         run: deno check --no-config --no-lock supabase/functions/satusehat-mpi-lookup/index.ts
       - name: Run MPI policy tests
         run: deno test --no-check supabase/functions/satusehat-mpi-lookup/policy_test.ts
+      - name: Run Patient create MPI gate policy tests
+        run: deno test --no-check supabase/functions/satusehat-patient-submit/policy_test.ts
