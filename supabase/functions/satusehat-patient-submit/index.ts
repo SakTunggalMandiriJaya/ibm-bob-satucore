@@ -221,7 +221,7 @@ Deno.serve(async (req) => {
     confirmedResponseBody={resourceType:"Patient",id:bridgeBody.remote_patient_id,ihs_number:bridgeBody.ihs_number,ihs_identifier_system:IHS_SYSTEM};
     await finish("succeeded",{response_status:confirmedResponseStatus,response_body:confirmedResponseBody,request_reference:bridgeBody.remote_patient_id,error_code:null,error_message_sanitized:null});
     const {data:existingRemoteIhs,error:existingRemoteIhsError}=await admin.from("patient_identifiers").select("id,patient_id").eq("tenant_id",tenantId).eq("system",IHS_SYSTEM).eq("value",bridgeBody.ihs_number).maybeSingle();
-    let ihsPersistError=existingRemoteIhsError;
+    let ihsPersistError: unknown=existingRemoteIhsError;
     if (!ihsPersistError && existingRemoteIhs && existingRemoteIhs.patient_id!==resource.patient_id) ihsPersistError=new Error("IHS already linked to another local Patient");
     if (!ihsPersistError && existingRemoteIhs) {
       const {error}=await admin.from("patient_identifiers").update({verification_status:"verified",assigner:"SATUSEHAT"}).eq("id",existingRemoteIhs.id).eq("tenant_id",tenantId).eq("patient_id",resource.patient_id);
