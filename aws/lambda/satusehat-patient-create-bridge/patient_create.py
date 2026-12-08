@@ -142,7 +142,7 @@ def _validate_patient(patient):
     # Do not infer missing demographic or address data. Reject incomplete create payloads.
     if not isinstance(patient.get("name"), list) or not patient["name"]:
         raise ValueError("Patient.name required")
-    if not isinstance(patient.get("birthDate"), str) or not re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}", patient["birthDate"]):
+    if not isinstance(patient.get("birthDate"), str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", patient["birthDate"]):
         raise ValueError("Patient.birthDate required")
     try:
         date.fromisoformat(patient["birthDate"])
