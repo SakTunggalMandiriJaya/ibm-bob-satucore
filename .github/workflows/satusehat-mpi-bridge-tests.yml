@@ -27,6 +27,9 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - name: Run MPI authorizer unit tests
+        working-directory: aws/lambda/satusehat-mpi-authorizer
+        run: python -m unittest -v test_authorizer.py
       - name: Run MPI bridge unit tests
         working-directory: aws/lambda/satusehat-mpi-bridge
         run: python -m unittest -v test_mpi_lookup.py
