@@ -106,6 +106,8 @@ Required configuration:
 - API Gateway HTTP API integration timeout: 30,000 ms maximum; configure the integration to 30,000 ms.
 - Supabase Edge Function bridge fetch timeout: 29,000 ms, leaving margin before the API Gateway limit.
 - Bridge internal synchronous budget: 26 seconds total, with phase ceilings of 5 seconds for OAuth, 7 seconds for final MPI, and 9 seconds for Patient POST. Each phase is capped by the remaining total budget.
+- SATUSEHAT Patient-create requests use `Content-Type: application/json` and `Accept: application/json` as specified by the current Patient API catalogue. Do not substitute `application/fhir+json` for this endpoint without a verified SATUSEHAT contract change.
+- For the MPI v2.1 NIK-based new-Patient workflow, the documented minimum requires identifier, name, birthDate, gender (`male` or `female`), address and administrative address extension (province, city, district, village, RT and RW). The bridge validator must enforce this specific use case rather than accepting `other` or `unknown` for gender.
 - Secrets Manager SDK calls use a 1-second connect timeout, 2-second read timeout, and one attempt to avoid hidden SDK retries consuming the synchronous budget.
 - `BRIDGE_ASSERTION_SECRET_ARN`: dedicated Patient-create HMAC secret (do not reuse the facility-preflight assertion secret).
 - `ORGANIZATION_SECRET_MAP`: exact verified facility-to-Secrets-Manager mapping above.
