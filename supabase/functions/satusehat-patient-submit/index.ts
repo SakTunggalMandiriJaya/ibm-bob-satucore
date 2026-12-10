@@ -33,7 +33,7 @@ const IHS_SYSTEM = "https://fhir.kemkes.go.id/id/ihs-number";
 const BRIDGE_HOST = "vpwt4mhknc.execute-api.ap-southeast-3.amazonaws.com";
 
 async function signBridgeAssertion(claims: Record<string, string | number>) {
-  const secret = Deno.env.get("SATUSEHAT_BRIDGE_ASSERTION_SECRET") ?? "";
+  const secret = Deno.env.get("SATUSEHAT_PATIENT_CREATE_ASSERTION_SECRET") ?? "";
   if (new TextEncoder().encode(secret).length < 32) throw new Error("bridge_assertion_configuration");
   const b64url = (bytes: Uint8Array) => {
     let binary = "";
