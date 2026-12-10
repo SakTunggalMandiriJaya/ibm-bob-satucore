@@ -71,8 +71,8 @@ Required configuration:
 - Secrets Manager SDK calls use a 1-second connect timeout, 2-second read timeout, and one attempt to avoid hidden SDK retries consuming the synchronous budget.
 - `BRIDGE_ASSERTION_SECRET_ARN`: dedicated Patient-create HMAC secret (do not reuse the facility-preflight assertion secret).
 - `ORGANIZATION_SECRET_MAP`: exact verified facility-to-Secrets-Manager mapping above.
-- IAM: Secrets Manager GetSecretValue/DescribeSecret scoped to the two facility secrets and dedicated Patient-create assertion secret; CloudWatch logs scoped to this Lambda's log group.
-- API Gateway: `POST /patient-create`, Lambda proxy payload 2.0, dedicated REQUEST Lambda authorizer with payload 2.0 simple responses, authorization context passed to the integration.
+- IAM: the PatientBridge role trust already permits Lambda. Extend its Secrets Manager GetSecretValue/DescribeSecret resource list to include only the dedicated Patient-create assertion secret ARN, and extend its CloudWatch log stream resource to `/aws/lambda/satucore-satusehat-patient-create-bridge:*`. The deploying principal must also be granted `iam:PassRole` on this exact role; current limited deployment policy only allows passing `SATUCORE-LambdaExecutionRole`.
+- API Gateway: `POST /patient-create`, Lambda proxy payload 2.0. Reuse the existing `satucore-satusehat-mpi-authorizer` (REQUEST, payload 2.0, simple responses, zero-second result TTL, Authorization and X-SATUCORE-Tenant-Id identity sources) to avoid creating a duplicate authorizer. The bridge independently enforces its narrower submitter/admin role allowlist and verifies the HMAC assertion.
 - API stage `$default` has `AutoDeploy=false`; an explicit deployment and stage update are required after route/integration setup.
 - Supabase Edge secrets: `SATUSEHAT_AWS_PATIENT_CREATE_URL=https://vpwt4mhknc.execute-api.ap-southeast-3.amazonaws.com/patient-create` and `SATUSEHAT_BRIDGE_ASSERTION_SECRET` matching the dedicated AWS secret.
 - Deploy the branch Edge Function only after the API route and Lambda have been verified.
