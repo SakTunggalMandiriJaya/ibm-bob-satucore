@@ -94,6 +94,24 @@ class PatientValidationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bridge._validate_patient(patient)
 
+    def test_wrong_administrative_code_extension_url_rejected(self):
+        patient = patient_payload()
+        patient["address"][0]["extension"][0]["url"] = "https://example.org/not-administrative-code"
+        with self.assertRaises(ValueError):
+            bridge._validate_patient(patient)
+
+    def test_administrative_code_requires_value_code_for_each_part(self):
+        patient = patient_payload()
+        patient["address"][0]["extension"][0]["extension"][0]["valueCode"] = ""
+        with self.assertRaises(ValueError):
+            bridge._validate_patient(patient)
+
+    def test_mpi_home_address_components_are_required(self):
+        patient = patient_payload()
+        patient["address"][0]["use"] = "work"
+        with self.assertRaises(ValueError):
+            bridge._validate_patient(patient)
+
 
 class AssertionTests(unittest.TestCase):
     def setUp(self):
