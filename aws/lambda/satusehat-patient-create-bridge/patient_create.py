@@ -167,7 +167,7 @@ def _validate_patient(patient):
         date.fromisoformat(patient["birthDate"])
     except ValueError as exc:
         raise ValueError("Patient.birthDate invalid") from exc
-    if patient.get("gender") not in {"male", "female", "other", "unknown"}:
+    if patient.get("gender") not in {"male", "female"}:
         raise ValueError("Patient.gender required")
     if not isinstance(patient.get("address"), list) or not patient["address"]:
         raise ValueError("Patient.address required")
@@ -311,7 +311,7 @@ def lambda_handler(event, context):
             return _response(503, {"success": False, "stage": "patient_post", "outcome": "not_attempted",
                 "error": "Time budget expired before Patient POST. Patient creation was not attempted."})
         request = urllib.request.Request(FHIR_PATIENT_URL, data=json.dumps(patient, separators=(",", ":")).encode("utf-8"),
-            headers={"authorization": "Bearer " + token["access_token"], "content-type": "application/fhir+json", "accept": "application/fhir+json"}, method="POST")
+            headers={"authorization": "Bearer " + token["access_token"], "content-type": "application/json", "accept": "application/json"}, method="POST")
         try:
             with urllib.request.urlopen(request, timeout=patient_post_timeout) as response:
                 status = response.status
