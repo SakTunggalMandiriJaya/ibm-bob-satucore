@@ -242,7 +242,10 @@ class HandlerFailClosedTests(unittest.TestCase):
         mpi_response = ProviderResponse(200, {"resourceType": "Bundle", "total": 0, "entry": []})
         patient_response = ProviderResponse(201, {
             "resourceType": "Patient", "id": "P123",
-            "identifier": [{"system": bridge.IHS_SYSTEM, "use": "official", "value": "P123"}],
+            "identifier": [
+                {"system": bridge.NIK_SYSTEM, "use": "official", "value": patient_payload()["identifier"][0]["value"]},
+                {"system": bridge.IHS_SYSTEM, "use": "official", "value": "P123"}
+            ],
             "name": [{"text": "MUST NOT LEAK"}]
         })
         event = self._event()
