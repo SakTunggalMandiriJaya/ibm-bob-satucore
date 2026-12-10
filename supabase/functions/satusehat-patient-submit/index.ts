@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { isFreshMpiNoMatch } from "./policy.ts";
+import { isFreshMpiNoMatch, isValidOfficialNik } from "./policy.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -76,7 +76,7 @@ function validatePatientCreatePayload(patient: any): string {
   });
   if (!hasAdministrativeAddress) throw new Error("Patient.address requires home, line, city, postalCode, country ID and complete AdministrativeCode");
   const n = (Array.isArray(patient.identifier) ? patient.identifier : []).filter((x: any) =>
-    x?.system === NIK_SYSTEM && x?.use === "official" && typeof x?.value === "string" && /^\\d{16}$/.test(x.value)
+    x?.system === NIK_SYSTEM && x?.use === "official" && isValidOfficialNik(x?.value)
   );
   if (n.length !== 1) throw new Error("Exactly one official 16-digit NIK is required");
   return n[0].value;
