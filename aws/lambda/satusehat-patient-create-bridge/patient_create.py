@@ -29,6 +29,7 @@ REQUEST_BUDGET_SECONDS = 26
 OAUTH_TIMEOUT_SECONDS = 5
 MPI_TIMEOUT_SECONDS = 7
 PATIENT_POST_TIMEOUT_SECONDS = 9
+PATIENT_READBACK_TIMEOUT_SECONDS = 3
 if Config is not None:
     SECRETS = boto3.client("secretsmanager", config=Config(connect_timeout=1, read_timeout=2, retries={"max_attempts": 1, "mode": "standard"}))
 else:
@@ -245,21 +246,46 @@ def _post(url, data, headers, timeout):
         return exc.code, None
 
 
-def _extract_remote_identity(response_body):
+def _extract_remote_identity(response_body, expected_nik=None):
     remote_id = response_body.get("id")
-    if not isinstance(remote_id, str) or not re.fullmatch(r"[A-Za-z0-9]{1,64}", remote_id):
+    if not isinstance(remote_id, str) or not re.fullmatch(r"[A-Za-z0-9.-]{1,64}", remote_id):
         return None, None
     identifiers = response_body.get("identifier", [])
     if not isinstance(identifiers, list):
         return remote_id, None
+    if expected_nik is not None:
+        nik_values = {
+            item.get("value") for item in identifiers
+            if isinstance(item, dict) and item.get("system") == NIK_SYSTEM
+            and item.get("use") == "official" and isinstance(item.get("value"), str)
+        }
+        if nik_values != {expected_nik}:
+            return remote_id, None
     ihs_values = {
         item.get("value") for item in identifiers
         if isinstance(item, dict) and item.get("system") == IHS_SYSTEM
         and item.get("use") == "official" and isinstance(item.get("value"), str)
-        and re.fullmatch(r"[A-Za-z0-9]{1,64}", item["value"])
+        and re.fullmatch(r"[A-Za-z0-9.-]{1,64}", item["value"])
     }
     ihs = next(iter(ihs_values)) if len(ihs_values) == 1 else None
     return remote_id, ihs
+
+
+def _readback_ihs(remote_id, expected_nik, access_token, deadline):
+    url = FHIR_PATIENT_URL + "/" + urllib.parse.quote(remote_id, safe="")
+    request = urllib.request.Request(
+        url,
+        headers={"authorization": "Bearer " + access_token, "accept": "application/json"},
+        method="GET",
+    )
+    with urllib.request.urlopen(request, timeout=_bounded_timeout(deadline, PATIENT_READBACK_TIMEOUT_SECONDS)) as response:
+        patient = _read_provider_json(response)
+    if patient.get("resourceType") != "Patient" or patient.get("id") != remote_id:
+        raise ValueError("SATUSEHAT Patient readback did not match the created resource")
+    _, ihs = _extract_remote_identity(patient, expected_nik)
+    if not ihs:
+        raise ValueError("SATUSEHAT Patient readback lacks matching official NIK and IHS identifiers")
+    return ihs
 
 
 def lambda_handler(event, context):
@@ -349,7 +375,14 @@ def lambda_handler(event, context):
             return _response(502, {"success": False, "stage": "patient_post", "upstream_status": status, "outcome": "rejected", "error": "SATUSEHAT rejected Patient creation"})
         if provider_body.get("resourceType") != "Patient":
             return _response(202, {"success": False, "stage": "reconciliation_required", "outcome": "unconfirmed", "upstream_status": status, "error": "SATUSEHAT returned an unrecognized success response. Reconcile before retrying."})
-        remote_id, ihs = _extract_remote_identity(provider_body)
+        remote_id, ihs = _extract_remote_identity(provider_body, nik)
+        if remote_id and not ihs:
+            try:
+                ihs = _readback_ihs(remote_id, nik, token["access_token"], deadline)
+            except (TimeoutError, urllib.error.URLError, urllib.error.HTTPError, ValueError, json.JSONDecodeError):
+                return _response(202, {"success": False, "stage": "reconciliation_required", "outcome": "created_unlinked",
+                    "upstream_status": status, "remote_patient_id": remote_id,
+                    "error": "SATUSEHAT accepted Patient creation but MPI readback could not verify the official IHS identifier. Reconcile before retrying."})
         if not remote_id or not ihs:
             return _response(202, {"success": False, "stage": "reconciliation_required", "outcome": "created_unlinked",
                 "upstream_status": status, "remote_patient_id": remote_id,
