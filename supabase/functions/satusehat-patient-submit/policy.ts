@@ -19,3 +19,7 @@ export function isFreshMpiNoMatch(
   const age = nowMs - createdAt;
   return Number.isFinite(createdAt) && age >= 0 && age <= maxAgeMs;
 }
+
+export function isValidOfficialNik(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9]{16}$/.test(value);
+}
