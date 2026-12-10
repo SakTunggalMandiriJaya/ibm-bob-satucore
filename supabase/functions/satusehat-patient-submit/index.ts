@@ -54,7 +54,7 @@ function validatePatientCreatePayload(patient: any): string {
       typeof item?.text === "string" && item.text.trim().length > 0)) {
     throw new Error("Patient.name text required");
   }
-  if (typeof patient.birthDate !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(patient.birthDate) ||
+  if (typeof patient.birthDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(patient.birthDate) ||
       Number.isNaN(Date.parse(patient.birthDate)) || new Date(patient.birthDate).toISOString().slice(0,10) !== patient.birthDate) {
     throw new Error("Patient.birthDate required and must be a valid date");
   }
