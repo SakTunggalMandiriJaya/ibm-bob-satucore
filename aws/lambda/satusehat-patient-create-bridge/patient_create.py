@@ -158,35 +158,53 @@ def _official_nik(patient):
 def _validate_patient(patient):
     if not isinstance(patient, dict) or patient.get("resourceType") != "Patient":
         raise ValueError("FHIR Patient resource required")
-    # Do not infer missing demographic or address data. Reject incomplete create payloads.
-    if not isinstance(patient.get("name"), list) or not patient["name"]:
-        raise ValueError("Patient.name required")
-    if not isinstance(patient.get("birthDate"), str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", patient["birthDate"]):
+    names = patient.get("name")
+    if not isinstance(names, list) or not any(
+        isinstance(item, dict) and isinstance(item.get("text"), str) and item["text"].strip()
+        for item in names
+    ):
+        raise ValueError("Patient.name text required")
+    birth_date = patient.get("birthDate")
+    if not isinstance(birth_date, str) or not re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}", birth_date):
         raise ValueError("Patient.birthDate required")
     try:
-        date.fromisoformat(patient["birthDate"])
+        date.fromisoformat(birth_date)
     except ValueError as exc:
         raise ValueError("Patient.birthDate invalid") from exc
     if patient.get("gender") not in {"male", "female"}:
-        raise ValueError("Patient.gender required")
-    if not isinstance(patient.get("address"), list) or not patient["address"]:
+        raise ValueError("Patient.gender must be male or female for the MPI NIK workflow")
+    addresses = patient.get("address")
+    if not isinstance(addresses, list) or not addresses:
         raise ValueError("Patient.address required")
-    # MPI v2.1 places administrative-region extensions inside Patient.address[].extension[].
-    # The outer extension carries nested province/city/district/village/RT/RW parts.
+    required_parts = {"province", "city", "district", "village", "rt", "rw"}
     has_admin_address = False
-    for address in patient["address"]:
+    for address in addresses:
         if not isinstance(address, dict):
             continue
+        lines = address.get("line")
+        if (address.get("use") != "home" or not isinstance(lines, list)
+            or not any(isinstance(line, str) and line.strip() for line in lines)
+            or not isinstance(address.get("city"), str) or not address["city"].strip()
+            or not isinstance(address.get("postalCode"), str) or not address["postalCode"].strip()
+            or address.get("country") != "ID"):
+            continue
         for outer in address.get("extension", []):
-            nested = outer.get("extension", []) if isinstance(outer, dict) else []
-            names = {item.get("url") for item in nested if isinstance(item, dict)}
-            if {"province", "city", "district", "village", "rt", "rw"}.issubset(names):
+            if not isinstance(outer, dict) or outer.get("url") != "https://fhir.kemkes.go.id/r4/StructureDefinition/administrativeCode":
+                continue
+            nested = outer.get("extension", [])
+            parts = {
+                item.get("url"): item.get("valueCode")
+                for item in nested if isinstance(item, dict)
+            }
+            if required_parts.issubset(parts) and all(
+                isinstance(parts[name], str) and parts[name].strip() for name in required_parts
+            ):
                 has_admin_address = True
                 break
         if has_admin_address:
             break
     if not has_admin_address:
-        raise ValueError("Patient administrative address extension requires province, city, district, village, RT and RW")
+        raise ValueError("Patient.address requires home, line, city, postalCode, country ID and complete AdministrativeCode")
     nik = _official_nik(patient)
     return nik
 
