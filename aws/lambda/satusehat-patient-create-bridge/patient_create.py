@@ -165,7 +165,7 @@ def _validate_patient(patient):
     ):
         raise ValueError("Patient.name text required")
     birth_date = patient.get("birthDate")
-    if not isinstance(birth_date, str) or not re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}", birth_date):
+    if not isinstance(birth_date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", birth_date):
         raise ValueError("Patient.birthDate required")
     try:
         date.fromisoformat(birth_date)
