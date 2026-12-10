@@ -45,3 +45,25 @@ Deno.test("invalid decision timestamp is rejected", () => {
 Deno.test("missing decision is rejected", () => {
   assertEquals(isFreshMpiNoMatch(null, NOW), false);
 });
+
+import { isValidOfficialNik } from "./policy.ts";
+
+Deno.test("accepts exactly 16 ASCII digits as an official NIK", () => {
+  assertEquals(isValidOfficialNik("1234567890123456"), true);
+});
+
+Deno.test("rejects official NIK values shorter or longer than 16 digits", () => {
+  assertEquals(isValidOfficialNik("123456789012345"), false);
+  assertEquals(isValidOfficialNik("12345678901234567"), false);
+});
+
+Deno.test("rejects letters, whitespace, and empty official NIK values", () => {
+  assertEquals(isValidOfficialNik("123456789012345A"), false);
+  assertEquals(isValidOfficialNik("123456789012345 "), false);
+  assertEquals(isValidOfficialNik(""), false);
+});
+
+Deno.test("rejects non-string official NIK values", () => {
+  assertEquals(isValidOfficialNik(null), false);
+  assertEquals(isValidOfficialNik(1234567890123456), false);
+});
