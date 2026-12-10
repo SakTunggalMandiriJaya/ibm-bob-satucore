@@ -174,6 +174,36 @@ class ResponseMinimizationTests(unittest.TestCase):
         body = {"resourceType": "Patient", "identifier": []}
         self.assertEqual(bridge._extract_remote_identity(body), (None, None))
 
+    def test_readback_confirms_ihs_for_the_expected_patient(self):
+        class ProviderResponse:
+            def __init__(self, body): self.body = body
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def read(self, _limit): return json.dumps(self.body).encode()
+        patient = patient_payload()
+        patient["id"] = "P123"
+        patient["identifier"].append({"system": bridge.IHS_SYSTEM, "use": "official", "value": "P123"})
+        with mock.patch.object(bridge.time, "monotonic", return_value=100.0), \
+             mock.patch.object(bridge.urllib.request, "urlopen", return_value=ProviderResponse(patient)) as upstream:
+            result = bridge._readback_ihs("P123", patient_payload()["identifier"][0]["value"], "temporary-token", 110.0)
+        self.assertEqual(result, "P123")
+        self.assertEqual(upstream.call_args.args[0].get_method(), "GET")
+
+    def test_readback_rejects_a_different_patient_nik(self):
+        class ProviderResponse:
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def read(self, _limit):
+                patient = patient_payload()
+                patient["id"] = "P123"
+                patient["identifier"][0]["value"] = "different-synthetic-value"
+                patient["identifier"].append({"system": bridge.IHS_SYSTEM, "use": "official", "value": "P123"})
+                return json.dumps(patient).encode()
+        with mock.patch.object(bridge.time, "monotonic", return_value=100.0), \
+             mock.patch.object(bridge.urllib.request, "urlopen", return_value=ProviderResponse()):
+            with self.assertRaises(ValueError):
+                bridge._readback_ihs("P123", patient_payload()["identifier"][0]["value"], "temporary-token", 110.0)
+
 
 class HandlerFailClosedTests(unittest.TestCase):
     def test_bounded_timeout_never_exceeds_phase_ceiling(self):
