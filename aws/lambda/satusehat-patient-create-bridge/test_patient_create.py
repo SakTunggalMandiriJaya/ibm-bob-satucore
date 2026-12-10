@@ -48,8 +48,8 @@ def patient_payload():
                     {"url": "city", "valueCode": "71"},
                     {"url": "district", "valueCode": "01"},
                     {"url": "village", "valueCode": "1001"},
-                    {"url": "rt", "valueString": "001"},
-                    {"url": "rw", "valueString": "002"}
+                    {"url": "rt", "valueCode": "001"},
+                    {"url": "rw", "valueCode": "002"}
                 ]
             }]
         }]
