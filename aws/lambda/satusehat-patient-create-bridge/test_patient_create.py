@@ -152,6 +152,16 @@ class ResponseMinimizationTests(unittest.TestCase):
 
 
 class HandlerFailClosedTests(unittest.TestCase):
+    def test_bounded_timeout_never_exceeds_phase_ceiling(self):
+        with mock.patch.object(bridge.time, "monotonic", return_value=100.0):
+            self.assertEqual(bridge._bounded_timeout(110.0, 5), 5.0)
+            self.assertEqual(bridge._bounded_timeout(102.0, 5), 2.0)
+
+    def test_bounded_timeout_rejects_exhausted_budget(self):
+        with mock.patch.object(bridge.time, "monotonic", return_value=110.0):
+            with self.assertRaises(TimeoutError):
+                bridge._bounded_timeout(110.0, 5)
+
     def test_missing_authorizer_context_rejected(self):
         result = bridge.lambda_handler({"headers": {}, "body": "{}"}, None)
         self.assertEqual(result["statusCode"], 403)
