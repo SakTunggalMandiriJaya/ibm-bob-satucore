@@ -13,6 +13,11 @@ import urllib.request
 
 import boto3
 
+try:
+    from botocore.config import Config
+except ImportError:
+    Config = None
+
 FHIR_PATIENT_URL = "https://api-satusehat-stg.dto.kemkes.go.id/fhir-r4/v1/Patient"
 TOKEN_URL = "https://api-satusehat-stg.dto.kemkes.go.id/oauth2/v1/accesstoken?grant_type=client_credentials"
 IHS_SYSTEM = "https://fhir.kemkes.go.id/id/ihs-number"
@@ -20,7 +25,14 @@ NIK_SYSTEM = "https://fhir.kemkes.go.id/id/nik"
 ALLOWED_ROLES = {"tenant_admin", "clinic_admin", "data_manager", "submitter"}
 MAX_ASSERTION_TTL = 120
 MAX_BODY_BYTES = 262144
-SECRETS = boto3.client("secretsmanager")
+REQUEST_BUDGET_SECONDS = 26
+OAUTH_TIMEOUT_SECONDS = 5
+MPI_TIMEOUT_SECONDS = 7
+PATIENT_POST_TIMEOUT_SECONDS = 9
+if Config is not None:
+    SECRETS = boto3.client("secretsmanager", config=Config(connect_timeout=1, read_timeout=2, retries={"max_attempts": 1, "mode": "standard"}))
+else:
+    SECRETS = boto3.client("secretsmanager")
 LOGGER = logging.getLogger(__name__)
 
 
@@ -52,6 +64,13 @@ def _stable_json(value):
 
 def _sha256(value):
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _bounded_timeout(deadline, maximum):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Patient-create request budget exhausted")
+    return min(float(maximum), remaining)
 
 
 def _read_assertion_secret():
@@ -226,6 +245,7 @@ def _extract_remote_identity(response_body):
 
 
 def lambda_handler(event, context):
+    deadline = time.monotonic() + REQUEST_BUDGET_SECONDS
     auth = (((event.get("requestContext") or {}).get("authorizer") or {}).get("lambda") or {})
     tenant_id, user_id, role = auth.get("tenant_id"), auth.get("user_id"), auth.get("role")
     if not tenant_id or not user_id or role not in ALLOWED_ROLES:
@@ -263,7 +283,7 @@ def lambda_handler(event, context):
             return _response(403, {"success": False, "error": "Sandbox credentials do not match the authorized facility"})
         stage = "oauth"
         token_data = urllib.parse.urlencode({"client_id": client_id, "client_secret": client_secret}).encode("utf-8")
-        token_status, token = _post(TOKEN_URL, token_data, {"content-type": "application/x-www-form-urlencoded", "accept": "application/json"}, 10)
+        token_status, token = _post(TOKEN_URL, token_data, {"content-type": "application/x-www-form-urlencoded", "accept": "application/json"}, _bounded_timeout(deadline, OAUTH_TIMEOUT_SECONDS))
         if not 200 <= token_status < 300 or not isinstance(token, dict) or not isinstance(token.get("access_token"), str):
             return _response(502, {"success": False, "stage": "oauth", "upstream_status": token_status, "error": "SATUSEHAT Sandbox OAuth2 failed; Patient was not submitted"})
         stage = "mpi_recheck"
@@ -271,7 +291,7 @@ def lambda_handler(event, context):
         mpi_request = urllib.request.Request(FHIR_PATIENT_URL + "?" + mpi_query,
             headers={"authorization": "Bearer " + token["access_token"], "accept": "application/fhir+json"}, method="GET")
         try:
-            with urllib.request.urlopen(mpi_request, timeout=18) as mpi_response:
+            with urllib.request.urlopen(mpi_request, timeout=_bounded_timeout(deadline, MPI_TIMEOUT_SECONDS)) as mpi_response:
                 mpi_count = _read_mpi_count(mpi_response)
         except urllib.error.HTTPError as exc:
             return _response(502, {"success": False, "stage": "mpi_recheck", "upstream_status": exc.code,
@@ -285,10 +305,15 @@ def lambda_handler(event, context):
                 "match_count": mpi_count,
                 "error": "SATUSEHAT MPI returned a Patient during the final recheck. Patient creation was blocked."})
         stage = "patient_post"
+        try:
+            patient_post_timeout = _bounded_timeout(deadline, PATIENT_POST_TIMEOUT_SECONDS)
+        except TimeoutError:
+            return _response(503, {"success": False, "stage": "patient_post", "outcome": "not_attempted",
+                "error": "Time budget expired before Patient POST. Patient creation was not attempted."})
         request = urllib.request.Request(FHIR_PATIENT_URL, data=json.dumps(patient, separators=(",", ":")).encode("utf-8"),
             headers={"authorization": "Bearer " + token["access_token"], "content-type": "application/fhir+json", "accept": "application/fhir+json"}, method="POST")
         try:
-            with urllib.request.urlopen(request, timeout=25) as response:
+            with urllib.request.urlopen(request, timeout=patient_post_timeout) as response:
                 status = response.status
                 try:
                     provider_body = _read_provider_json(response)
