@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert";
-import { isFreshMpiNoMatch } from "./policy.ts";
+import { isFreshMpiNoMatch, isVerifiedLocalNik } from "./policy.ts";
 
 const NOW = Date.parse("2026-12-08T00:00:00.000Z");
 const fresh = {
@@ -66,4 +66,21 @@ Deno.test("rejects letters, whitespace, and empty official NIK values", () => {
 Deno.test("rejects non-string official NIK values", () => {
   assertEquals(isValidOfficialNik(null), false);
   assertEquals(isValidOfficialNik(1234567890123456), false);
+});
+
+Deno.test("verified local NIK matching the FHIR NIK is accepted", () => {
+  assertEquals(isVerifiedLocalNik({ value: "1234567890123456", verification_status: "verified" }, "1234567890123456"), true);
+});
+
+Deno.test("unverified local NIK is rejected even when the value matches", () => {
+  assertEquals(isVerifiedLocalNik({ value: "1234567890123456", verification_status: "unverified" }, "1234567890123456"), false);
+});
+
+Deno.test("local NIK with invalid or unknown verification status is rejected", () => {
+  assertEquals(isVerifiedLocalNik({ value: "1234567890123456", verification_status: "unknown" }, "1234567890123456"), false);
+  assertEquals(isVerifiedLocalNik({ value: "1234567890123456", verification_status: "invalid" }, "1234567890123456"), false);
+});
+
+Deno.test("local NIK value mismatch is rejected", () => {
+  assertEquals(isVerifiedLocalNik({ value: "1234567890123455", verification_status: "verified" }, "1234567890123456"), false);
 });
