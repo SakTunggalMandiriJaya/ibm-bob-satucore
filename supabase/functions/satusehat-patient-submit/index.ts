@@ -187,7 +187,7 @@ Deno.serve(async (req) => {
     });
     patientRequestStarted=true;
     const response=await fetch(bridgeUrl,{
-      method:"POST",redirect:"error",signal:AbortSignal.timeout(35000),
+      method:"POST",redirect:"error",signal:AbortSignal.timeout(29000),
       headers:{
         Authorization:authHeader,"Content-Type":"application/json",
         "x-satucore-tenant-id":tenantId,
