@@ -64,7 +64,11 @@ An existing Lambda named `satucore-satusehat-sandbox-patient-bridge` was found d
 The new bridge should use a distinct Lambda name `satucore-satusehat-patient-create-bridge` and a least-privilege execution role. A pre-existing `SATUCORE-SATUSEHAT-PatientBridgeRole` exists and currently has read access to the two tenant Sandbox secrets and CloudWatch logging; it does not yet have access to a dedicated Patient-create assertion secret. Review and amend policy only during approved deployment.
 
 Required configuration:
-- Python 3.13; handler `patient_create.lambda_handler`; timeout 30 seconds; memory 256 MB.
+- Python 3.13; handler `patient_create.lambda_handler`; Lambda timeout 28 seconds; memory 256 MB.
+- API Gateway HTTP API integration timeout: 30,000 ms maximum; configure the integration to 30,000 ms.
+- Supabase Edge Function bridge fetch timeout: 29,000 ms, leaving margin before the API Gateway limit.
+- Bridge internal synchronous budget: 26 seconds total, with phase ceilings of 5 seconds for OAuth, 7 seconds for final MPI, and 9 seconds for Patient POST. Each phase is capped by the remaining total budget.
+- Secrets Manager SDK calls use a 1-second connect timeout, 2-second read timeout, and one attempt to avoid hidden SDK retries consuming the synchronous budget.
 - `BRIDGE_ASSERTION_SECRET_ARN`: dedicated Patient-create HMAC secret (do not reuse the facility-preflight assertion secret).
 - `ORGANIZATION_SECRET_MAP`: exact verified facility-to-Secrets-Manager mapping above.
 - IAM: Secrets Manager GetSecretValue/DescribeSecret scoped to the two facility secrets and dedicated Patient-create assertion secret; CloudWatch logs scoped to this Lambda's log group.
