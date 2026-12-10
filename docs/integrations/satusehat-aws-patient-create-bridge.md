@@ -117,7 +117,7 @@ Required configuration:
 - API Gateway: `POST /patient-create`, Lambda proxy payload 2.0. Reuse the existing `satucore-satusehat-mpi-authorizer` (REQUEST, payload 2.0, simple responses, zero-second result TTL, Authorization and X-SATUCORE-Tenant-Id identity sources) to avoid creating a duplicate authorizer. The bridge independently enforces its narrower submitter/admin role allowlist and verifies the HMAC assertion.
 - Lambda resource permission: add one invoke permission to the new Patient Create function for `apigateway.amazonaws.com`, scoped to `arn:aws:execute-api:ap-southeast-3:776217095312:vpwt4mhknc/*/POST/patient-create`. Do not broaden the existing MPI bridge permission or authorizer permission. The existing MPI authorizer already has an API Gateway invoke permission scoped to its authorizer ID; reusing it requires no new authorizer permission.
 - API stage `$default` has `AutoDeploy=false`; an explicit deployment and stage update are required after route/integration setup.
-- Supabase Edge secrets: `SATUSEHAT_AWS_PATIENT_CREATE_URL=https://vpwt4mhknc.execute-api.ap-southeast-3.amazonaws.com/patient-create` and `SATUSEHAT_BRIDGE_ASSERTION_SECRET` matching the dedicated AWS secret.
+- Supabase Edge secrets: `SATUSEHAT_AWS_PATIENT_CREATE_URL=https://vpwt4mhknc.execute-api.ap-southeast-3.amazonaws.com/patient-create` and `SATUSEHAT_PATIENT_CREATE_ASSERTION_SECRET` matching the dedicated AWS secret. Keep the existing `SATUSEHAT_BRIDGE_ASSERTION_SECRET` reserved for Facility Preflight.
 - Deploy the branch Edge Function only after the API route and Lambda have been verified.
 
 No Lambda, IAM policy, API route, API deployment, secret, Supabase function, or database migration was changed by this branch implementation.
