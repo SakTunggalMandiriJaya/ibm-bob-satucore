@@ -40,7 +40,7 @@ Headers:
 - `x-satucore-organization-id`
 - `x-satucore-bridge-assertion`
 
-The JWT is independently validated by the dedicated API Gateway Lambda authorizer; the HMAC assertion is independently validated by the Patient bridge.
+The JWT is independently validated by the existing API Gateway MPI Lambda authorizer; the HMAC assertion is independently validated by the Patient bridge.
 
 ## Response contract
 
@@ -61,7 +61,45 @@ Do not copy secret values into source, GitHub, Supabase data, logs or documentat
 
 An existing Lambda named `satucore-satusehat-sandbox-patient-bridge` was found during read-only inventory. It is currently not targeted by any API Gateway integration or route. It is preserved and must not be overwritten without a separate code/package review.
 
-The new bridge should use a distinct Lambda name `satucore-satusehat-patient-create-bridge` and a least-privilege execution role. A pre-existing `SATUCORE-SATUSEHAT-PatientBridgeRole` exists and currently has read access to the two tenant Sandbox secrets and CloudWatch logging; it does not yet have access to a dedicated Patient-create assertion secret. Review and amend policy only during approved deployment.
+The new bridge must use a distinct Lambda name `satucore-satusehat-patient-create-bridge`; do not overwrite `satucore-satusehat-sandbox-patient-bridge`. Reuse `SATUCORE-SATUSEHAT-PatientBridgeRole` only after the following narrowly scoped additions are approved. Its existing trust relationship already allows `lambda.amazonaws.com`; its current policies already allow tenant Sandbox secret reads, but its log resource covers only `/aws/lambda/satucore-satusehat-sandbox-*` and it cannot read the Patient Create assertion secret.
+
+Add a separate inline role policy named `SATUCORE-PatientCreateBridgeLeastPrivilege` (the secret name below must be used when creating the secret):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadOnlyPatientCreateAssertionSecret",
+      "Effect": "Allow",
+      "Action": ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"],
+      "Resource": "arn:aws:secretsmanager:ap-southeast-3:776217095312:secret:SATUCORE/SATUSEHAT/Bridge/PatientCreateAssertion-*"
+    },
+    {
+      "Sid": "WritePatientCreateBridgeLogs",
+      "Effect": "Allow",
+      "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+      "Resource": "arn:aws:logs:ap-southeast-3:776217095312:log-group:/aws/lambda/satucore-satusehat-patient-create-bridge:*"
+    }
+  ]
+}
+```
+
+The existing `SATUCORE-LambdaLogging` policy already permits `logs:CreateLogGroup`; do not broaden its wildcard. The existing tenant Sandbox secret policy is retained unchanged.
+
+The deployment principal also needs this narrowly scoped addition to its deployment policy so Lambda can receive the exact execution role:
+
+```json
+{
+  "Sid": "PassOnlySATUCOREPatientBridgeRoleToLambda",
+  "Effect": "Allow",
+  "Action": "iam:PassRole",
+  "Resource": "arn:aws:iam::776217095312:role/SATUCORE-SATUSEHAT-PatientBridgeRole",
+  "Condition": {"StringEquals": {"iam:PassedToService": "lambda.amazonaws.com"}}
+}
+```
+
+The currently inspected deployment policy allows `iam:PassRole` only for `SATUCORE-LambdaExecutionRole`, and does not grant `iam:PutRolePolicy`; an IAM administrator must apply the role policy addition and PassRole grant. Do not grant wildcard PassRole, IAM role creation, or managed-policy attachment. Use the default Secrets Manager AWS-managed key unless a customer-managed key is explicitly required; if a CMK is used, separately review the exact KMS decrypt grant.
 
 Required configuration:
 - Python 3.13; handler `patient_create.lambda_handler`; Lambda timeout 28 seconds; memory 256 MB.
