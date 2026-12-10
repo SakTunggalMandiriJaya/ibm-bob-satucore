@@ -50,23 +50,33 @@ async function signBridgeAssertion(claims: Record<string, string | number>) {
 
 function validatePatientCreatePayload(patient: any): string {
   if (!patient || patient.resourceType !== "Patient") throw new Error("FHIR Patient resource required");
-  if (!Array.isArray(patient.name) || patient.name.length === 0) throw new Error("Patient.name required");
-  if (typeof patient.birthDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(patient.birthDate) ||
+  if (!Array.isArray(patient.name) || !patient.name.some((item: any) =>
+      typeof item?.text === "string" && item.text.trim().length > 0)) {
+    throw new Error("Patient.name text required");
+  }
+  if (typeof patient.birthDate !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(patient.birthDate) ||
       Number.isNaN(Date.parse(patient.birthDate)) || new Date(patient.birthDate).toISOString().slice(0,10) !== patient.birthDate) {
     throw new Error("Patient.birthDate required and must be a valid date");
   }
-  if (!["male","female","other","unknown"].includes(patient.gender)) throw new Error("Patient.gender required");
+  if (!["male","female"].includes(patient.gender)) throw new Error("Patient.gender must be male or female for the MPI NIK workflow");
   if (!Array.isArray(patient.address) || patient.address.length === 0) throw new Error("Patient.address required");
-  const hasAdministrativeAddress = patient.address.some((address: any) =>
-    Array.isArray(address?.extension) && address.extension.some((outer: any) => {
-      const nested = Array.isArray(outer?.extension) ? outer.extension : [];
-      const names = new Set(nested.map((item: any) => item?.url));
-      return ["province","city","district","village","rt","rw"].every(name => names.has(name));
-    })
-  );
-  if (!hasAdministrativeAddress) throw new Error("Patient.address administrative region extension is incomplete");
+  const requiredParts = ["province","city","district","village","rt","rw"];
+  const hasAdministrativeAddress = patient.address.some((address: any) => {
+    if (address?.use !== "home" || !Array.isArray(address?.line) ||
+        !address.line.some((line: any) => typeof line === "string" && line.trim().length > 0) ||
+        typeof address.city !== "string" || !address.city.trim() ||
+        typeof address.postalCode !== "string" || !address.postalCode.trim() ||
+        address.country !== "ID" || !Array.isArray(address.extension)) return false;
+    return address.extension.some((outer: any) => {
+      if (outer?.url !== "https://fhir.kemkes.go.id/r4/StructureDefinition/administrativeCode" ||
+          !Array.isArray(outer.extension)) return false;
+      const parts = new Map(outer.extension.map((item: any) => [item?.url, item?.valueCode]));
+      return requiredParts.every(name => typeof parts.get(name) === "string" && String(parts.get(name)).trim().length > 0);
+    });
+  });
+  if (!hasAdministrativeAddress) throw new Error("Patient.address requires home, line, city, postalCode, country ID and complete AdministrativeCode");
   const n = (Array.isArray(patient.identifier) ? patient.identifier : []).filter((x: any) =>
-    x?.system === NIK_SYSTEM && x?.use === "official" && typeof x?.value === "string" && /^\d{16}$/.test(x.value)
+    x?.system === NIK_SYSTEM && x?.use === "official" && typeof x?.value === "string" && /^\\d{16}$/.test(x.value)
   );
   if (n.length !== 1) throw new Error("Exactly one official 16-digit NIK is required");
   return n[0].value;
