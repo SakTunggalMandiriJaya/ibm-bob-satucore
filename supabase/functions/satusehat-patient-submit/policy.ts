@@ -23,3 +23,13 @@ export function isFreshMpiNoMatch(
 export function isValidOfficialNik(value: unknown): value is string {
   return typeof value === "string" && /^[0-9]{16}$/.test(value);
 }
+
+export function isVerifiedLocalNik(
+  identifier: { value?: unknown; verification_status?: unknown } | null | undefined,
+  expectedNik: unknown,
+): boolean {
+  return !!identifier &&
+    typeof expectedNik === "string" &&
+    identifier.value === expectedNik &&
+    identifier.verification_status === "verified";
+}
