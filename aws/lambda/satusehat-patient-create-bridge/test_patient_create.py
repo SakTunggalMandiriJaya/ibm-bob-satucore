@@ -88,6 +88,12 @@ class PatientValidationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bridge._validate_patient({"resourceType": "Observation"})
 
+    def test_gender_outside_mpi_nik_values_rejected(self):
+        patient = patient_payload()
+        patient["gender"] = "unknown"
+        with self.assertRaises(ValueError):
+            bridge._validate_patient(patient)
+
 
 class AssertionTests(unittest.TestCase):
     def setUp(self):
