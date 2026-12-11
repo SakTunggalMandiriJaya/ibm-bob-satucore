@@ -1,10 +1,13 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { classifyPatientSearch, extractIhsNumbers, isConfirmableIhsSelection, isValidNik, MPI_IHS_SYSTEM } from "./policy.ts";
+import { classifyPatientSearch, extractIhsNumbers, isConfirmableIhsSelection, isPlaceholderNik, isValidNik, MPI_IHS_SYSTEM } from "./policy.ts";
 
-Deno.test("NIK validation accepts exactly 16 digits", () => {
+Deno.test("NIK validation accepts 16-digit values and rejects synthetic placeholders", () => {
   assertEquals(isValidNik("9104025209000006"), true);
   assertEquals(isValidNik("910402520900006"), false);
   assertEquals(isValidNik("9104025209000006A"), false);
+  assertEquals(isValidNik("0000000000000004"), false);
+  assertEquals(isPlaceholderNik("0000000000000004"), true);
+  assertEquals(isPlaceholderNik("9104025209000006"), false);
   assertEquals(isValidNik(""), false);
   assertEquals(isValidNik(null), false);
 });
