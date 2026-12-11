@@ -1,5 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { classifyPatientSearch, isConfirmableIhsSelection } from "./policy.ts";
+import { classifyPatientSearch, isConfirmableIhsSelection, isPlaceholderNik, isValidNik } from "./policy.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const NIK_SYSTEM = "https://fhir.kemkes.go.id/id/nik";
