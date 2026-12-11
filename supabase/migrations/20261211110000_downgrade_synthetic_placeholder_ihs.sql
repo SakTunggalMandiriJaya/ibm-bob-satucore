@@ -27,7 +27,7 @@ insert into public.audit_logs (
 )
 select distinct
   affected.tenant_id,
-  null,
+  null::uuid,
   'satusehat.patient_ihs_verification_downgraded',
   'patient',
   affected.patient_id::text,
