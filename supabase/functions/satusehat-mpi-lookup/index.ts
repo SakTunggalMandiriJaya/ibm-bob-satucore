@@ -135,9 +135,16 @@ Deno.serve(async (req: Request) => {
         error: nikRows?.length ? "Multiple NIK identifiers exist; manual review is required." : "A mapped NIK identifier is required." }, 409);
     }
     const nik = String(selectedNikRows[0].value ?? "").trim();
-    if (!/^\d{16}$/.test(nik)) {
-      await audit("nik_format_invalid", "blocked", { reason: "nik_format_invalid" });
-      return reply({ success: false, outcome: "invalid_nik", error: "The stored NIK must contain exactly 16 digits." }, 422);
+    if (!isValidNik(nik)) {
+      const reason = isPlaceholderNik(nik) ? "synthetic_placeholder_nik" : "nik_format_invalid";
+      await audit("nik_identifier_invalid", "blocked", { reason });
+      return reply({
+        success: false,
+        outcome: "invalid_nik",
+        error: isPlaceholderNik(nik)
+          ? "A synthetic placeholder NIK cannot be used for SATUSEHAT MPI lookup."
+          : "The stored NIK must contain exactly 16 digits."
+      }, 422);
     }
 
     diagnosticStage = "sandbox_connection";
