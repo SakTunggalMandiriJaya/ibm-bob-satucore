@@ -3,7 +3,7 @@ export const MPI_IHS_SYSTEM = "https://fhir.kemkes.go.id/id/ihs-number";
 
 export function isPlaceholderNik(value: unknown): value is string {
   return typeof value === "string" &&
-    (/^0{15}[0-9]$/.test(value) || /^([0-9])\\1{15}$/.test(value));
+    /^0{15}[0-9]$/.test(value);
 }
 
 export function isValidNik(value: unknown): value is string {
