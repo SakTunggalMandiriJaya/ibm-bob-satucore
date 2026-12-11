@@ -7,3 +7,6 @@
 @media(max-width:760px){.action-row{width:100%}.action-row button{flex:1}}
 
 .term-search{display:flex;align-items:center;gap:10px;border:1px solid #e8e4f0;background:#fbfaff;border-radius:9px;padding:0 12px;margin-bottom:18px;color:#8a7bb5}.term-search input{border:0;outline:0;background:transparent;width:100%;padding:12px 0;font-size:11px;color:#383249}.term-search input::placeholder{color:#aaa5b5}
+
+/* Shared semantic outcome index for Audit trail and Transactions. */
+.outcome-badge{display:inline-flex;align-items:center;border-radius:999px;padding:5px 9px;font-size:8px;font-weight:700;letter-spacing:.55px;text-transform:uppercase;white-space:nowrap}.outcome-success{background:#e8f7ef;color:#21865d}.outcome-pending{background:#fff3dc;color:#a96d12}.outcome-danger{background:#fdebea;color:#b43c38}.outcome-neutral{background:#efeff3;color:#696579}
