@@ -137,7 +137,7 @@ select ok(
 
 select ok(
   position(
-    "jsonb_typeof(v_request.proposed_value) is distinct from 'string'"
+    'jsonb_typeof(v_request.proposed_value) is distinct from ''string'''
     in pg_get_functiondef(to_regprocedure('private.apply_approved_patient_name_correction_internal(uuid)'))
   ) > 0
   and position(
@@ -149,7 +149,7 @@ select ok(
 
 select ok(
   position(
-    "new.status is distinct from 'pending'"
+    'new.status is distinct from ''pending'''
     in pg_get_functiondef(to_regprocedure('public.enforce_patient_correction_request_integrity()'))
   ) > 0,
   'initial request status check rejects null as well as non-pending values'
