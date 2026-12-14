@@ -75,6 +75,11 @@ select ok(
 );
 
 select ok(
+  (select relrowsecurity from pg_class where oid = 'public.patient_correction_requests'::regclass),
+  'RLS remains enabled on correction requests'
+);
+
+select ok(
   not has_table_privilege('authenticated', 'public.patient_correction_requests', 'UPDATE'),
   'authenticated has no table-level UPDATE on correction requests'
 );
