@@ -4,7 +4,7 @@
 
 begin;
 
-select plan(19);
+select plan(22);
 
 select ok(
   to_regprocedure('public.apply_approved_patient_name_correction(uuid)') is not null,
@@ -125,6 +125,34 @@ select ok(
     in pg_get_functiondef(to_regprocedure('private.apply_approved_patient_name_correction_internal(uuid)'))
   ) > 0,
   'correction application selects only an existing FHIR Patient draft as its source'
+);
+
+select ok(
+  position(
+    'if v_request.original_value is distinct from to_jsonb(v_current_name) then'
+    in pg_get_functiondef(to_regprocedure('private.apply_approved_patient_name_correction_internal(uuid)'))
+  ) > 0,
+  'original Patient.name comparison is null-safe'
+);
+
+select ok(
+  position(
+    "jsonb_typeof(v_request.proposed_value) is distinct from 'string'"
+    in pg_get_functiondef(to_regprocedure('private.apply_approved_patient_name_correction_internal(uuid)'))
+  ) > 0
+  and position(
+    'v_new_name is null or v_new_name = '
+    in pg_get_functiondef(to_regprocedure('private.apply_approved_patient_name_correction_internal(uuid)'))
+  ) > 0,
+  'proposed Patient.name rejects null and non-string values'
+);
+
+select ok(
+  position(
+    "new.status is distinct from 'pending'"
+    in pg_get_functiondef(to_regprocedure('public.enforce_patient_correction_request_integrity()'))
+  ) > 0,
+  'initial request status check rejects null as well as non-pending values'
 );
 
 select * from finish();
