@@ -1,42 +1,81 @@
--- Read-only catalog regression checks for patient correction hardening.
--- Run after the corrective migration is applied to a disposable/local database:
+-- Catalog/security regression checks for patient correction hardening.
+-- Run only after applying the corrective migration to a disposable/local database:
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/patient_correction_hardening.test.sql
--- These checks validate database security contracts. End-to-end behavior still requires
--- synthetic tenant/user/Patient fixtures and authenticated API tests.
+-- These checks do not replace fixture-driven authenticated workflow tests.
 
 begin;
 
 do $test$
 declare
-  v_fn oid;
+  v_public_fn oid;
+  v_private_fn oid;
   v_trigger_fn oid;
   v_def text;
 begin
-  select p.oid into v_fn
+  select p.oid into v_public_fn
   from pg_proc p
   join pg_namespace n on n.oid = p.pronamespace
   where n.nspname = 'public'
     and p.proname = 'apply_approved_patient_name_correction'
     and pg_get_function_identity_arguments(p.oid) = 'p_request_id uuid';
 
-  if v_fn is null then
-    raise exception 'FAIL: correction application RPC is missing';
+  if v_public_fn is null then
+    raise exception 'FAIL: public correction application RPC is missing';
   end if;
 
-  if not (select prosecdef from pg_proc where oid = v_fn) then
-    raise exception 'FAIL: correction application RPC must be SECURITY DEFINER';
+  if (select prosecdef from pg_proc where oid = v_public_fn) then
+    raise exception 'FAIL: public RPC must remain SECURITY INVOKER';
   end if;
 
-  if not (select coalesce(proconfig, array[]::text[]) @> array['search_path=""'] from pg_proc where oid = v_fn) then
-    raise exception 'FAIL: correction application RPC must pin an empty search_path';
+  if not (select coalesce(proconfig, array[]::text[]) @> array['search_path=""'] from pg_proc where oid = v_public_fn) then
+    raise exception 'FAIL: public RPC must pin an empty search_path';
   end if;
 
-  if has_function_privilege('anon', v_fn, 'EXECUTE') then
-    raise exception 'FAIL: anon must not execute correction application RPC';
+  if has_function_privilege('anon', v_public_fn, 'EXECUTE') then
+    raise exception 'FAIL: anon must not execute public correction RPC';
   end if;
 
-  if not has_function_privilege('authenticated', v_fn, 'EXECUTE') then
-    raise exception 'FAIL: authenticated must execute correction application RPC';
+  if not has_function_privilege('authenticated', v_public_fn, 'EXECUTE') then
+    raise exception 'FAIL: authenticated must execute public correction RPC';
+  end if;
+
+  select p.oid into v_private_fn
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'private'
+    and p.proname = 'apply_approved_patient_name_correction_internal'
+    and pg_get_function_identity_arguments(p.oid) = 'p_request_id uuid';
+
+  if v_private_fn is null then
+    raise exception 'FAIL: private correction implementation is missing';
+  end if;
+
+  if not (select prosecdef from pg_proc where oid = v_private_fn) then
+    raise exception 'FAIL: private implementation must be SECURITY DEFINER';
+  end if;
+
+  if not (select coalesce(proconfig, array[]::text[]) @> array['search_path=""'] from pg_proc where oid = v_private_fn) then
+    raise exception 'FAIL: private implementation must pin an empty search_path';
+  end if;
+
+  if pg_get_userbyid((select proowner from pg_proc where oid = v_private_fn)) <> 'postgres' then
+    raise exception 'FAIL: private implementation owner must be postgres';
+  end if;
+
+  if has_function_privilege('anon', v_private_fn, 'EXECUTE') then
+    raise exception 'FAIL: anon must not execute private correction implementation';
+  end if;
+
+  if not has_function_privilege('authenticated', v_private_fn, 'EXECUTE') then
+    raise exception 'FAIL: authenticated must execute private implementation through invoker wrapper';
+  end if;
+
+  if has_schema_privilege('anon', 'private', 'USAGE') then
+    raise exception 'FAIL: anon must not have private schema usage';
+  end if;
+
+  if not has_schema_privilege('authenticated', 'private', 'USAGE') then
+    raise exception 'FAIL: authenticated must have private schema usage for wrapper delegation';
   end if;
 
   if has_table_privilege('authenticated', 'public.patient_correction_requests', 'UPDATE') then
@@ -70,7 +109,8 @@ begin
 
   if position('Correction request evidence is immutable' in v_def) = 0
     or position('Pending correction requests may only receive a human review decision' in v_def) = 0
-    or position('Approved correction requests may only record a valid application result' in v_def) = 0 then
+    or position('Approved correction requests may only record a valid application result' in v_def) = 0
+    or position('New correction requests must start pending and unreviewed' in v_def) = 0 then
     raise exception 'FAIL: correction trigger state/evidence invariants are incomplete';
   end if;
 
