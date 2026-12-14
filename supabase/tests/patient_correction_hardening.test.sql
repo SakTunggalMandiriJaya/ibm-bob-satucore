@@ -121,7 +121,7 @@ select ok(
 
 select ok(
   position(
-    "and status = 'draft'"
+    'and status = ''draft'''
     in pg_get_functiondef(to_regprocedure('private.apply_approved_patient_name_correction_internal(uuid)'))
   ) > 0,
   'correction application selects only an existing FHIR Patient draft as its source'
