@@ -4,7 +4,7 @@
 
 begin;
 
-select plan(18);
+select plan(19);
 
 select ok(
   to_regprocedure('public.apply_approved_patient_name_correction(uuid)') is not null,
@@ -117,6 +117,14 @@ select ok(
     in pg_get_functiondef(to_regprocedure('public.enforce_patient_correction_request_integrity()'))
   ) > 0,
   'correction trigger enforces immutable evidence and valid lifecycle transitions'
+);
+
+select ok(
+  position(
+    "and status = 'draft'"
+    in pg_get_functiondef(to_regprocedure('private.apply_approved_patient_name_correction_internal(uuid)'))
+  ) > 0,
+  'correction application selects only an existing FHIR Patient draft as its source'
 );
 
 select * from finish();
