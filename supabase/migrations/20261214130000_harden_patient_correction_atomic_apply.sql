@@ -82,6 +82,8 @@ $function$;
 -- Keep direct reviewer updates limited to review decision fields.
 -- The application RPC runs with its function owner's privileges and performs its own checks.
 revoke update on table public.patient_correction_requests from authenticated;
+revoke update (applied_at, applied_by, resulting_fhir_resource_id)
+  on table public.patient_correction_requests from authenticated;
 grant update (status, reviewed_by, reviewed_at, review_comment)
   on table public.patient_correction_requests to authenticated;
 
