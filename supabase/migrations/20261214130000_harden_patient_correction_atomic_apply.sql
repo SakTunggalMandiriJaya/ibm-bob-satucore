@@ -174,6 +174,7 @@ begin
   where tenant_id = v_request.tenant_id
     and patient_id = v_request.patient_id
     and resource_type = 'Patient'
+    and status = 'draft'
   order by generated_at desc
   limit 1
   for update;
