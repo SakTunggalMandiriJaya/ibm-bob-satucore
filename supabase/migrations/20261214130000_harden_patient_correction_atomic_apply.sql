@@ -32,7 +32,7 @@ begin
   end if;
 
   if tg_op = 'INSERT' then
-    if new.status <> 'pending'
+    if new.status is distinct from 'pending'
       or new.reviewed_by is not null
       or new.reviewed_at is not null
       or new.applied_at is not null
@@ -159,15 +159,17 @@ begin
     from jsonb_array_elements(v_patient.name) as n
   ), '');
 
-  if v_request.original_value <> to_jsonb(v_current_name) then
+  if v_request.original_value is distinct from to_jsonb(v_current_name) then
     raise exception 'Patient name changed after the proposal was created; a new review request is required';
   end if;
 
-  if jsonb_typeof(v_request.proposed_value) <> 'string' then
+  if jsonb_typeof(v_request.proposed_value) is distinct from 'string' then
     raise exception 'Proposed Patient.name must be a string';
   end if;
   v_new_name := btrim(v_request.proposed_value #>> '{}');
-  if v_new_name = '' then raise exception 'Proposed Patient.name cannot be empty'; end if;
+  if v_new_name is null or v_new_name = '' then
+    raise exception 'Proposed Patient.name cannot be empty';
+  end if;
 
   select * into v_old_fhir
   from public.fhir_resources
