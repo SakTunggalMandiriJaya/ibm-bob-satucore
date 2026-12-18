@@ -20,7 +20,7 @@ except ImportError:
 
 FHIR_PATIENT_URL = "https://api-satusehat-stg.dto.kemkes.go.id/fhir-r4/v1/Patient"
 TOKEN_URL = "https://api-satusehat-stg.dto.kemkes.go.id/oauth2/v1/accesstoken?grant_type=client_credentials"
-IHS_SYSTEM = "https://fhir.kemkes.go.id/id/ihs-number"
+IHS_SYSTEM = "https://fhir.kemkes.go.id/id/patient-ihs-number"
 NIK_SYSTEM = "https://fhir.kemkes.go.id/id/nik"
 ALLOWED_ROLES = {"tenant_admin", "clinic_admin", "data_manager", "submitter"}
 MAX_ASSERTION_TTL = 120
