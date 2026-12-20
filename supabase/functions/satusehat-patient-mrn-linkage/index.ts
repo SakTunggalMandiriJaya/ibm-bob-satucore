@@ -136,11 +136,10 @@ Deno.serve(async(req:Request)=>{
       const {data:owners,error:ownerError}=await admin.from("patients").select("id")
         .eq("tenant_id",tenantId).eq("organization_id",patient.organization_id).eq("local_mrn",mrn);
       if(ownerError||!owners||owners.length!==1||owners[0].id!==patientId) throw new FlowError("facility_mrn_not_unique");
-      const {data:identifierOwners,error:identifierOwnerError}=await admin.from("patient_identifiers").select("patient_id")
-        .eq("tenant_id",tenantId).eq("system","urn:satucore:source-mrn").eq("value",mrn);
-      if(identifierOwnerError||(identifierOwners??[]).some((r:any)=>r.patient_id!==patientId)) throw new FlowError("facility_mrn_identifier_owned_by_another_patient");
       const token=await getToken(connection.tokenUrl,connection.clientId,connection.clientSecret);
       const {patient:remote,etag}=await getRemote(connection.apiBase,ihs,token);
+      const remoteIhs=(remote.identifier??[]).filter((item:any)=>IHS_SYSTEMS.includes(item?.system)&&item?.use==="official"&&item?.value===ihs);
+      if(remoteIhs.length!==1) throw new FlowError("remote_patient_ihs_identifier_not_unique");
       const localName=patientName(patient.name);
       if(!remotePatientMatchesLocal({ihsNumber:ihs,birthDate:patient.birth_date??null,gender:patient.administrative_gender??null,name:localName||null},remote))
         throw new FlowError("remote_patient_demographics_do_not_match");
@@ -193,7 +192,12 @@ Deno.serve(async(req:Request)=>{
       if(Deno.env.get("SATUSEHAT_MRN_PATCH_ENABLED")!=="true"||Deno.env.get("SATUSEHAT_MRN_PATCH_CONCURRENCY_VERIFIED")!=="true")
         throw new FlowError("mrn_patch_or_concurrency_feature_gate_disabled");
       const patient=await loadPatient(operation.patient_id);
+      if(patient.organization_id!==operation.organization_id) throw new FlowError("patient_facility_changed_repreview_and_reapprove");
       if(String(patient.local_mrn??"").trim()!==operation.local_mrn) throw new FlowError("local_mrn_changed_repreview_and_reapprove");
+      const {data:currentMrnOwners,error:currentMrnOwnersError}=await admin.from("patients").select("id")
+        .eq("tenant_id",tenantId).eq("organization_id",operation.organization_id).eq("local_mrn",operation.local_mrn);
+      if(currentMrnOwnersError||!currentMrnOwners||currentMrnOwners.length!==1||currentMrnOwners[0].id!==operation.patient_id)
+        throw new FlowError("facility_mrn_no_longer_unique");
       const currentIhs=await loadIhs(operation.patient_id);
       if(currentIhs!==operation.target_ihs_number) throw new FlowError("confirmed_ihs_changed_repreview_and_reapprove");
       const {data:approver,error:approverError}=await admin.from("tenant_members").select("role,status")
@@ -219,7 +223,8 @@ Deno.serve(async(req:Request)=>{
         ihs:operation.target_ihs_number,mrn:operation.local_mrn,existingIdentifiers:remote.identifier,proposedIdentifiers:proposal.identifiers,
         sourceVersionId:remote.meta?.versionId??null,sourceLastUpdated:remote.meta?.lastUpdated??null,sourceEtag:etag};
       if(await sha256(snapshot)!==operation.payload_hash) throw new FlowError("remote_patient_changed_repreview_and_reapprove");
-      if(!etag) throw new FlowError("remote_etag_required_for_concurrency_control");
+      const remoteIhs=(remote.identifier??[]).filter((item:any)=>IHS_SYSTEMS.includes(item?.system)&&item?.use==="official"&&item?.value===operation.target_ihs_number);
+      if(remoteIhs.length!==1) throw new FlowError("remote_patient_ihs_identifier_not_unique");
       const patchBody=[{op:"replace",path:"/identifier",value:operation.proposed_identifiers}];
       const {data:claimed,error:claimError}=await admin.from("patient_mrn_linkage_operations").update({
         status:"sending",send_claimed_at:new Date().toISOString(),request_body:patchBody,updated_at:new Date().toISOString(),
@@ -229,7 +234,7 @@ Deno.serve(async(req:Request)=>{
       let patch:Response;
       try {
         patch=await fetch(connection.apiBase+"/Patient/"+encodeURIComponent(operation.target_ihs_number),{
-          method:"PATCH",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json-patch+json",Accept:"application/fhir+json","If-Match":etag},
+          method:"PATCH",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json",Accept:"application/fhir+json"},
           body:JSON.stringify(patchBody),redirect:"error",signal:AbortSignal.timeout(25000)});
       } catch {
         await updateOperation(admin,tenantId,operationId,{status:"reconciliation_required",error_category:"patch_transport_ambiguous",
