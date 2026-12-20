@@ -146,6 +146,7 @@ Deno.serve(async(req:Request)=>{
       const proposal=buildProposedIdentifiers(remote.identifier,org.satusehat_organization_id,mrn);
       if(proposal.outcome==="blocked") throw new FlowError(proposal.reason??"remote_identifier_conflict");
       const snapshot={tenantId,patientId,organizationId:org.id,connectionId:connection.connection.id,ihs,mrn,
+        localDemographics:{name:localName||null,birthDate:patient.birth_date??null,gender:patient.administrative_gender??null},
         existingIdentifiers:remote.identifier,proposedIdentifiers:proposal.identifiers,
         sourceVersionId:remote.meta?.versionId??null,sourceLastUpdated:remote.meta?.lastUpdated??null,sourceEtag:etag};
       const payloadHash=await sha256(snapshot);
@@ -199,6 +200,10 @@ Deno.serve(async(req:Request)=>{
         throw new FlowError("facility_mrn_no_longer_unique");
       const currentIhs=await loadIhs(operation.patient_id);
       if(currentIhs!==operation.target_ihs_number) throw new FlowError("confirmed_ihs_changed_repreview_and_reapprove");
+      const {data:sourceMrnRows,error:sourceMrnError}=await admin.from("patient_identifiers").select("id,value")
+        .eq("tenant_id",tenantId).eq("patient_id",operation.patient_id).eq("system","urn:satucore:source-mrn");
+      if(sourceMrnError||!sourceMrnRows||sourceMrnRows.length!==1||sourceMrnRows[0].value!==operation.local_mrn)
+        throw new FlowError("source_mrn_identifier_changed_repreview_and_reapprove");
       const {data:approver,error:approverError}=await admin.from("tenant_members").select("role,status")
         .eq("tenant_id",tenantId).eq("user_id",operation.approved_by).maybeSingle();
       if(approverError||!approver||approver.status!=="active"||!APPROVE_ROLES.has(approver.role))
@@ -218,10 +223,15 @@ Deno.serve(async(req:Request)=>{
       if(!Array.isArray(remote.identifier)) throw new FlowError("remote_identifier_array_missing");
       if(!hasUniqueRemoteIhs(remote.identifier,operation.target_ihs_number)) throw new FlowError("remote_patient_ihs_identifier_not_unique");
       if(!remote.meta?.versionId&&!etag) throw new FlowError("remote_patient_version_metadata_required");
+      const localName=patientName(patient.name);
+      if(!remotePatientMatchesLocal({ihsNumber:operation.target_ihs_number,birthDate:patient.birth_date??null,
+        gender:patient.administrative_gender??null,name:localName||null},remote)) throw new FlowError("local_patient_demographics_changed_or_mismatch");
       const proposal=buildProposedIdentifiers(remote.identifier,org.satusehat_organization_id,operation.local_mrn);
       if(proposal.outcome!=="ready") throw new FlowError(proposal.outcome==="already_linked"?"mrn_already_linked_before_patch":proposal.reason??"remote_identifier_conflict");
       const snapshot={tenantId,patientId:operation.patient_id,organizationId:operation.organization_id,connectionId:operation.connection_id,
-        ihs:operation.target_ihs_number,mrn:operation.local_mrn,existingIdentifiers:remote.identifier,proposedIdentifiers:proposal.identifiers,
+        ihs:operation.target_ihs_number,mrn:operation.local_mrn,
+        localDemographics:{name:localName||null,birthDate:patient.birth_date??null,gender:patient.administrative_gender??null},
+        existingIdentifiers:remote.identifier,proposedIdentifiers:proposal.identifiers,
         sourceVersionId:remote.meta?.versionId??null,sourceLastUpdated:remote.meta?.lastUpdated??null,sourceEtag:etag};
       if(await sha256(snapshot)!==operation.payload_hash) throw new FlowError("remote_patient_changed_repreview_and_reapprove");
       const patchBody=[{op:"replace",path:"/identifier",value:operation.proposed_identifiers}];
