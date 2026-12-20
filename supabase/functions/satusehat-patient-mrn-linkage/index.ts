@@ -2,7 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   IHS_SYSTEMS, FACILITY_MRN_SYSTEM_PREFIX, buildProposedIdentifiers,
-  identifiersPreserved, remotePatientMatchesLocal, resolveConfirmedIhs, sha256,
+  identifiersPreserved, remotePatientMatchesLocal, resolveConfirmedIhs, hasUniqueRemoteIhs, sha256,
 } from "./policy.ts";
 
 const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, apikey, x-client-info, content-type","Access-Control-Allow-Methods":"POST, OPTIONS","Cache-Control":"no-store"};
@@ -138,8 +138,8 @@ Deno.serve(async(req:Request)=>{
       if(ownerError||!owners||owners.length!==1||owners[0].id!==patientId) throw new FlowError("facility_mrn_not_unique");
       const token=await getToken(connection.tokenUrl,connection.clientId,connection.clientSecret);
       const {patient:remote,etag}=await getRemote(connection.apiBase,ihs,token);
-      const remoteIhs=(remote.identifier??[]).filter((item:any)=>IHS_SYSTEMS.includes(item?.system)&&item?.use==="official"&&item?.value===ihs);
-      if(remoteIhs.length!==1) throw new FlowError("remote_patient_ihs_identifier_not_unique");
+      if(!hasUniqueRemoteIhs(remote.identifier,ihs)) throw new FlowError("remote_patient_ihs_identifier_not_unique");
+      if(!remote.meta?.versionId&&!etag) throw new FlowError("remote_patient_version_metadata_required");
       const localName=patientName(patient.name);
       if(!remotePatientMatchesLocal({ihsNumber:ihs,birthDate:patient.birth_date??null,gender:patient.administrative_gender??null,name:localName||null},remote))
         throw new FlowError("remote_patient_demographics_do_not_match");
@@ -217,14 +217,14 @@ Deno.serve(async(req:Request)=>{
       if(!interactions.includes("read")||!interactions.includes("update")) throw new FlowError("patient_read_update_not_advertised");
       const {patient:remote,etag}=await getRemote(connection.apiBase,operation.target_ihs_number,token);
       if(!Array.isArray(remote.identifier)) throw new FlowError("remote_identifier_array_missing");
+      if(!hasUniqueRemoteIhs(remote.identifier,operation.target_ihs_number)) throw new FlowError("remote_patient_ihs_identifier_not_unique");
+      if(!remote.meta?.versionId&&!etag) throw new FlowError("remote_patient_version_metadata_required");
       const proposal=buildProposedIdentifiers(remote.identifier,org.satusehat_organization_id,operation.local_mrn);
       if(proposal.outcome!=="ready") throw new FlowError(proposal.outcome==="already_linked"?"mrn_already_linked_before_patch":proposal.reason??"remote_identifier_conflict");
       const snapshot={tenantId,patientId:operation.patient_id,organizationId:operation.organization_id,connectionId:operation.connection_id,
         ihs:operation.target_ihs_number,mrn:operation.local_mrn,existingIdentifiers:remote.identifier,proposedIdentifiers:proposal.identifiers,
         sourceVersionId:remote.meta?.versionId??null,sourceLastUpdated:remote.meta?.lastUpdated??null,sourceEtag:etag};
       if(await sha256(snapshot)!==operation.payload_hash) throw new FlowError("remote_patient_changed_repreview_and_reapprove");
-      const remoteIhs=(remote.identifier??[]).filter((item:any)=>IHS_SYSTEMS.includes(item?.system)&&item?.use==="official"&&item?.value===operation.target_ihs_number);
-      if(remoteIhs.length!==1) throw new FlowError("remote_patient_ihs_identifier_not_unique");
       const patchBody=[{op:"replace",path:"/identifier",value:operation.proposed_identifiers}];
       const {data:claimed,error:claimError}=await admin.from("patient_mrn_linkage_operations").update({
         status:"sending",send_claimed_at:new Date().toISOString(),request_body:patchBody,updated_at:new Date().toISOString(),
@@ -272,7 +272,7 @@ Deno.serve(async(req:Request)=>{
       const {patient:remote}=await getRemote(connection.apiBase,operation.target_ihs_number,token);
       const system=FACILITY_MRN_SYSTEM_PREFIX+org.satusehat_organization_id;
       const hasMrn=Array.isArray(remote.identifier)&&remote.identifier.some((i:any)=>i?.system===system&&i?.value===operation.local_mrn);
-      const verified=hasMrn&&identifiersPreserved(operation.existing_identifiers,remote.identifier);
+      const verified=hasUniqueRemoteIhs(remote.identifier,operation.target_ihs_number)&&hasMrn&&identifiersPreserved(operation.existing_identifiers,remote.identifier);
       await updateOperation(admin,tenantId,operationId,{status:verified?"verified":"reconciliation_required",verification_body:remote,
         verified_at:verified?new Date().toISOString():null,error_category:verified?null:"verification_not_confirmed",
         error_message_sanitized:verified?null:"Remote GET has not confirmed the approved MRN and preserved identifiers."});
