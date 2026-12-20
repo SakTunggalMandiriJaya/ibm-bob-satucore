@@ -1,6 +1,6 @@
 # SATUSEHAT Existing Patient MRN Linkage — Implementation Contract
 
-**Status:** Engineering specification / not deployed  
+**Status:** Backend source implemented on feature branch / not deployed  
 **Date:** 2026-12-20  
 **Repository:** `SakTunggalMandiriJaya/ibm-bob-satucore`  
 **Base commit:** `ff66ece23519699d23b9b4d2dee0263f9307d2c1`  
@@ -200,16 +200,23 @@ After PATCH:
 - `integration_transactions` already has a tenant/idempotency-key unique constraint and supports `reconciliation_required`.
 - `submission_approvals` is currently coupled to `fhir_resource_id`; do not assume it is directly suitable for a linkage operation.
 
-## 8. Implementation work still required
+## 8. Implementation status and remaining work
 
-1. Resolve the official IHS URI discrepancy without changing existing data prematurely.
-2. Capture and verify the live Sandbox Patient CapabilityStatement for Patient read/update/PATCH and concurrency behavior.
-3. Design a dedicated, tenant-scoped MRN linkage preview/approval persistence model.
-4. Implement a new JWT-protected Edge Function for preview and a separate approved send/verify operation (or an equally strict two-phase contract).
-5. Add deterministic tests for exact identifier preservation, duplicate MRN, existing MRN no-op, multiple IHS links, wrong Organization, tenant isolation, approval hash mismatch, retries, timeout reconciliation and remote verification.
-6. Add the source-controlled function to this repository; the current deployed Patient POST function is not in the repository tree.
-7. Update implementation status only after code and tests exist.
-8. Deploy only after review and explicit deployment authorization. No UI changes without separate approval.
+Implemented on this feature branch:
+- New JWT-protected Edge Function `satusehat-patient-mrn-linkage` with `preview`, `approve`, `send`, and `verify` actions.
+- Dedicated `patient_mrn_linkage_operations` migration; no reuse of the existing FHIR-resource-bound `submission_approvals` table.
+- Deterministic policy helpers and synthetic Deno tests for IHS uniqueness, identifier preservation, already-linked/no-op behavior, conflict handling, stable hashing and identity matching.
+- `supabase/config.toml` enables JWT verification for the new function.
+- Send is fail-closed behind `SATUSEHAT_MRN_PATCH_ENABLED`, `SATUSEHAT_MRN_PATCH_CONCURRENCY_VERIFIED`, and the existing tenant-scoped `SATUSEHAT_VERIFIED_FACILITY_SCOPES` allowlist.
+- The implementation rechecks local MRN and confirmed IHS at send time, checks the approver remains active, claims the operation atomically, never calls Patient POST, and requires GET verification after PATCH.
+
+Still outstanding:
+1. Execute Deno tests and the repository build; they have not yet been run in this session.
+2. Apply the migration and deploy the Edge Function only after separate explicit approval.
+3. Verify the authenticated Sandbox CapabilityStatement, actual PATCH response/content type, ETag/concurrency behavior and exact facility authorization before enabling send.
+4. Run one controlled synthetic Sandbox workflow and verify the actual response, operation ledger and audit events.
+5. Keep the IHS URI discrepancy unresolved; do not rewrite existing identifiers without authenticated evidence or written SATUSEHAT clarification.
+6. Do not merge to `main` or modify the approved UI baseline without separate approval.
 
 ## 9. Acceptance criteria
 
