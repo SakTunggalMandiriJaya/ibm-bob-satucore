@@ -193,6 +193,13 @@ Deno.serve(async(req:Request)=>{
       if(Deno.env.get("SATUSEHAT_MRN_PATCH_ENABLED")!=="true"||Deno.env.get("SATUSEHAT_MRN_PATCH_CONCURRENCY_VERIFIED")!=="true")
         throw new FlowError("mrn_patch_or_concurrency_feature_gate_disabled");
       const patient=await loadPatient(operation.patient_id);
+      if(String(patient.local_mrn??"").trim()!==operation.local_mrn) throw new FlowError("local_mrn_changed_repreview_and_reapprove");
+      const currentIhs=await loadIhs(operation.patient_id);
+      if(currentIhs!==operation.target_ihs_number) throw new FlowError("confirmed_ihs_changed_repreview_and_reapprove");
+      const {data:approver,error:approverError}=await admin.from("tenant_members").select("role,status")
+        .eq("tenant_id",tenantId).eq("user_id",operation.approved_by).maybeSingle();
+      if(approverError||!approver||approver.status!=="active"||!APPROVE_ROLES.has(approver.role))
+        throw new FlowError("approver_is_not_active_or_authorized");
       const org=await loadOrg(operation.organization_id);
       const scopesRaw=Deno.env.get("SATUSEHAT_VERIFIED_FACILITY_SCOPES")??"";
       let scopes:Record<string,string[]>={};try{scopes=JSON.parse(scopesRaw);}catch{scopes={};}
@@ -254,7 +261,7 @@ Deno.serve(async(req:Request)=>{
 
     if(action==="verify") {
       if(!["sent","reconciliation_required"].includes(operation.status)) throw new FlowError("operation_not_ready_for_verification");
-      const patient=await loadPatient(operation.patient_id),org=await loadOrg(operation.organization_id);
+      const org=await loadOrg(operation.organization_id);
       const connection=await loadConnection(operation.organization_id,operation.connection_id);
       const token=await getToken(connection.tokenUrl,connection.clientId,connection.clientSecret);
       const {patient:remote}=await getRemote(connection.apiBase,operation.target_ihs_number,token);
@@ -270,6 +277,16 @@ Deno.serve(async(req:Request)=>{
   } catch(error) {
     const category=error instanceof FlowError?error.category:"unexpected_backend_error";
     const status=error instanceof FlowError?error.status:500;
+    const operationId=String(input.operation_id??"").trim();
+    if(action==="send"&&uuid(operationId)) {
+      try {
+        await admin.from("patient_mrn_linkage_operations").update({
+          status:"reconciliation_required",error_category:category,
+          error_message_sanitized:"Send step stopped after an unexpected backend error; verify the remote Patient before any retry.",
+          updated_at:new Date().toISOString(),
+        }).eq("id",operationId).eq("tenant_id",tenantId).eq("status","sending");
+      } catch { /* best-effort reconciliation marker; never retry the PATCH automatically */ }
+    }
     console.error(JSON.stringify({event:"satusehat_patient_mrn_linkage_blocked",action,category}));
     return reply({success:false,action,category,error:safeText(category)},status);
   }
