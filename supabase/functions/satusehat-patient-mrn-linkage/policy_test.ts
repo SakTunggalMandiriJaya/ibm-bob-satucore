@@ -1,5 +1,5 @@
 import {
-  buildProposedIdentifiers, identifiersPreserved, resolveConfirmedIhs,
+  buildProposedIdentifiers, identifiersPreserved, resolveConfirmedIhs, hasUniqueRemoteIhs,
   stableJson, remotePatientMatchesLocal,
 } from "./policy.ts";
 
@@ -32,4 +32,11 @@ Deno.test("remote Patient identity and available demographics must match", () =>
   const remote={resourceType:"Patient",id:"IHS123",birthDate:"1980-01-01",gender:"male",name:[{text:"Example Person"}]};
   if(!remotePatientMatchesLocal(local,remote)) throw new Error("matching synthetic Patient should pass");
   if(remotePatientMatchesLocal(local,{...remote,id:"OTHER"})) throw new Error("different logical id must block");
+});
+
+Deno.test("remote Patient must expose exactly one official IHS identifier", () => {
+  const one=[{system:"https://fhir.kemkes.go.id/id/ihs-number",use:"official",value:"IHS123"}];
+  if(!hasUniqueRemoteIhs(one,"IHS123")) throw new Error("one official IHS should pass");
+  if(hasUniqueRemoteIhs([...one,{...one[0]}],"IHS123")) throw new Error("duplicate IHS must block");
+  if(hasUniqueRemoteIhs([{...one[0],use:"usual"}],"IHS123")) throw new Error("non-official IHS must block");
 });
