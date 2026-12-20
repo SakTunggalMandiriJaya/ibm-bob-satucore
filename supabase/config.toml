@@ -5,3 +5,6 @@ verify_jwt = true
 
 [functions.satusehat-mpi-lookup]
 verify_jwt = true
+
+[functions.satusehat-patient-mrn-linkage]
+verify_jwt = true
