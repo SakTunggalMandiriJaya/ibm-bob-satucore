@@ -67,3 +67,12 @@ export function remotePatientMatchesLocal(local:any, remote:any): boolean {
   }
   return true;
 }
+
+export function hasUniqueRemoteIhs(identifiers: unknown, ihs: string): boolean {
+  if (!Array.isArray(identifiers)) return false;
+  const matches = identifiers.filter((item:any) =>
+    (IHS_SYSTEMS as readonly string[]).includes(item?.system) &&
+    item?.use === "official" && item?.value === ihs
+  );
+  return matches.length === 1;
+}
