@@ -86,13 +86,12 @@ Deno.serve(async(req:Request)=>{
     return data;
   };
   const loadConnection=async(organizationId:string,connectionId?:string)=>{
-    let q=admin.from("satusehat_connections").select("id,tenant_id,organization_id,environment,client_id_reference,client_secret_reference,token_url,api_base_url,connection_status,authorization_scope")
+    const {data,error}=await admin.from("satusehat_connections").select("id,tenant_id,organization_id,environment,client_id_reference,client_secret_reference,token_url,api_base_url,connection_status,authorization_scope")
       .eq("tenant_id",tenantId).eq("organization_id",organizationId).eq("environment","sandbox");
-    if(connectionId) q=q.eq("id",connectionId);
-    const {data,error}=await q;
     if(error) throw new FlowError("sandbox_connection_lookup_failed",500);
     if(!data||data.length!==1||data[0].connection_status!=="tested") throw new FlowError("exactly_one_tested_facility_sandbox_connection_required");
     const c=data[0];
+    if(connectionId&&connectionId!==c.id) throw new FlowError("requested_connection_is_not_the_unique_facility_connection");
     let token:URL,api:URL;
     try { token=new URL(c.token_url);api=new URL(c.api_base_url); } catch { throw new FlowError("sandbox_endpoint_configuration_invalid"); }
     if(token.protocol!=="https:"||api.protocol!=="https:"||token.hostname!=="api-satusehat-stg.dto.kemkes.go.id"||
