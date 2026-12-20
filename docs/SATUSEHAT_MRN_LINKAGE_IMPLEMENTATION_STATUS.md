@@ -34,7 +34,7 @@ The send action is disabled unless all of the following are true:
 - `SATUSEHAT_MRN_PATCH_CONCURRENCY_VERIFIED=true`
 - `SATUSEHAT_VERIFIED_FACILITY_SCOPES` contains the exact SATUSEHAT Organization ID under the correct tenant UUID.
 - The connection uses the configured official SATUSEHAT Sandbox token/API URLs and is marked `tested`.
-- A fresh GET matches the approved snapshot and returns an ETag. The code records the ETag and performs a fresh GET immediately before PATCH. It does not send an undocumented `If-Match` header; the concurrency gate must remain off until the facility/operator verifies the supported update behavior and accepts the immediate-read strategy or a documented conditional mechanism.
+- A fresh GET matches the approved snapshot immediately before PATCH. The code records ETag/version metadata when provided, but does not send an undocumented `If-Match` header. The concurrency gate must remain off until the facility/operator verifies the supported update behavior and accepts the immediate-read strategy or a documented conditional mechanism.
 
 The IHS URI discrepancy remains unresolved. The code accepts exactly one verified local IHS link from the two documented URI variants, then requires the fetched SATUSEHAT Patient to contain exactly one matching official IHS identifier. It does not rewrite local IHS identifiers.
 
