@@ -34,7 +34,7 @@ The send action is disabled unless all of the following are true:
 - `SATUSEHAT_MRN_PATCH_CONCURRENCY_VERIFIED=true`
 - `SATUSEHAT_VERIFIED_FACILITY_SCOPES` contains the exact SATUSEHAT Organization ID under the correct tenant UUID.
 - The connection uses the configured official SATUSEHAT Sandbox token/API URLs and is marked `tested`.
-- A fresh GET matches the approved snapshot immediately before PATCH. The code records ETag/version metadata when provided, but does not send an undocumented `If-Match` header. The concurrency gate must remain off until the facility/operator verifies the supported update behavior and accepts the immediate-read strategy or a documented conditional mechanism.
+- A fresh GET matches the approved snapshot immediately before PATCH. The code requires the fresh GET to include `meta.versionId` or an ETag, records the version metadata in the approval hash, but does not send an undocumented `If-Match` header. The concurrency gate must remain off until the facility/operator verifies the supported update behavior and accepts the immediate-read strategy or a documented conditional mechanism.
 
 The IHS URI discrepancy remains unresolved. The code accepts exactly one verified local IHS link from the two documented URI variants, then requires the fetched SATUSEHAT Patient to contain exactly one matching official IHS identifier. It does not rewrite local IHS identifiers.
 
@@ -50,7 +50,7 @@ Migration: `20261220130000_patient_mrn_linkage_operations.sql`
 
 ## Outstanding work before any live use
 
-1. Review the branch diff and run `deno test supabase/functions/satusehat-patient-mrn-linkage/policy_test.ts`.
+1. Review the branch diff and run `deno test supabase/functions/satusehat-patient-mrn-linkage/policy_test.ts` from the repository root.
 2. Run the repository frontend build to confirm no regression; no frontend files were changed.
 3. Review and apply the migration only after explicit approval and a verified rollback plan.
 4. Deploy the new Edge Function only after explicit approval.
