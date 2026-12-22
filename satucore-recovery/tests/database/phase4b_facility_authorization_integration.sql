@@ -107,6 +107,24 @@ create table public.field_mappings(
 create table public.mapping_approvals(
   id uuid primary key default gen_random_uuid(), tenant_id uuid not null, mapping_id uuid
 );
+create table public.satusehat_connections(
+  id uuid primary key, tenant_id uuid not null, organization_id uuid not null
+);
+create table public.identity_duplicate_findings(
+  id uuid primary key, tenant_id uuid not null, organization_id uuid,
+  import_id uuid not null, left_import_row_id uuid not null, right_import_row_id uuid,
+  candidate_patient_id uuid
+);
+create table public.integration_transactions(
+  id uuid primary key, tenant_id uuid not null, organization_id uuid,
+  connection_id uuid, fhir_resource_id uuid
+);
+create table public.practitioners(
+  id uuid primary key, tenant_id uuid not null, organization_id uuid
+);
+create table public.source_systems(
+  id uuid primary key, tenant_id uuid not null, organization_id uuid
+);
 
 create or replace function private.has_tenant_role(p_tenant_id uuid, p_roles text[])
 returns boolean language sql stable security definer set search_path=''
@@ -197,6 +215,15 @@ insert into storage.objects(bucket_id,name) values
  ('legacy-imports','not-a-tenant-uuid/70000000-0000-0000-0000-000000000001/malformed.csv'),
  ('legacy-imports','00000000-0000-0000-0000-000000000001/orphan-import/orphan.csv'),
  ('clinical-documents','00000000-0000-0000-0000-000000000001/clinical-note.pdf');
+insert into public.import_rows(id,tenant_id,import_id,row_number,source_record_key,original_data,processing_status,issues) values
+ ('73000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','70000000-0000-0000-0000-000000000001',1,'ROW-A','{}','pending','[]'),
+ ('73000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000001','70000000-0000-0000-0000-000000000002',1,'ROW-B','{}','pending','[]');
+insert into public.satusehat_connections(id,tenant_id,organization_id) values
+ ('74000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000001');
+insert into public.identity_duplicate_findings(id,tenant_id,organization_id,import_id,left_import_row_id,right_import_row_id,candidate_patient_id) values
+ ('75000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001',null,'70000000-0000-0000-0000-000000000001','73000000-0000-0000-0000-000000000001',null,'90000000-0000-0000-0000-000000000001');
+insert into public.integration_transactions(id,tenant_id,organization_id,connection_id,fhir_resource_id) values
+ ('76000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001',null,'74000000-0000-0000-0000-000000000001',null);
 insert into public.schema_profiles(id,tenant_id,import_id) values
  ('71000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','70000000-0000-0000-0000-000000000001'),
  ('71000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000001','70000000-0000-0000-0000-000000000002'),
@@ -451,6 +478,74 @@ begin
     '{"patient_id":"90000000-0000-0000-0000-000000000001","service_request_id":"a2000000-0000-0000-0000-000000000004"}'::jsonb
   ) then raise exception 'ServiceRequest with a conflicting Encounter unexpectedly passed facility authorization'; end if;
 
+end;
+$assert$;
+reset role;
+reset request.jwt.claim.sub;
+
+-- Historical audit records resolve through authoritative entity ownership even without metadata.
+set role authenticated;
+set request.jwt.claim.sub='10000000-0000-0000-0000-000000000001';
+do $assert$
+begin
+  if not private.can_access_row(
+    '00000000-0000-0000-0000-000000000001','audit_logs',
+    '{"entity_type":"patient","entity_id":"90000000-0000-0000-0000-000000000001","metadata":{}}'::jsonb
+  ) then raise exception 'historical Patient audit event without Organization metadata was denied'; end if;
+  if private.can_access_row(
+    '00000000-0000-0000-0000-000000000001','audit_logs',
+    '{"entity_type":"patient","entity_id":"90000000-0000-0000-0000-000000000002","metadata":{}}'::jsonb
+  ) then raise exception 'cross-facility historical Patient audit event was allowed'; end if;
+  if private.can_access_row(
+    '00000000-0000-0000-0000-000000000001','audit_logs',
+    '{"entity_type":"patient","entity_id":"90000000-0000-0000-0000-000000000001","metadata":{"organization_id":"80000000-0000-0000-0000-000000000002"}}'::jsonb
+  ) then raise exception 'conflicting audit Organization metadata was allowed'; end if;
+  if private.can_access_row(
+    '00000000-0000-0000-0000-000000000001','audit_logs',
+    '{"entity_type":"patient","entity_id":"not-a-uuid","metadata":{}}'::jsonb
+  ) then raise exception 'malformed audit entity ID was allowed'; end if;
+  if not private.can_access_row(
+    '00000000-0000-0000-0000-000000000001','identity_duplicate_findings',
+    '{"tenant_id":"00000000-0000-0000-0000-000000000001","organization_id":null,"import_id":"70000000-0000-0000-0000-000000000001","left_import_row_id":"73000000-0000-0000-0000-000000000001","right_import_row_id":null,"candidate_patient_id":"90000000-0000-0000-0000-000000000001"}'::jsonb
+  ) then raise exception 'nullable duplicate finding with consistent import and Patient ownership was denied'; end if;
+  if not private.can_access_row(
+    '00000000-0000-0000-0000-000000000001','integration_transactions',
+    '{"tenant_id":"00000000-0000-0000-0000-000000000001","organization_id":null,"connection_id":"74000000-0000-0000-0000-000000000001","fhir_resource_id":null}'::jsonb
+  ) then raise exception 'nullable integration transaction with verified connection ownership was denied'; end if;
+end;
+$assert$;
+reset role;
+reset request.jwt.claim.sub;
+
+-- Membership changes produce database-owned audit records with the authenticated actor.
+set role authenticated;
+set request.jwt.claim.sub='10000000-0000-0000-0000-000000000002';
+do $assert$
+declare
+  v_member_id uuid;
+  v_before integer;
+  v_after integer;
+begin
+  select count(*) into v_before from public.audit_logs
+   where action in ('organization_member_reactivated','organization_member_suspended','organization_member_revoked')
+     and entity_type='organization_member';
+  update public.organization_members set status='active'
+   where tenant_id='00000000-0000-0000-0000-000000000001'
+     and organization_id='80000000-0000-0000-0000-000000000002'
+     and user_id='10000000-0000-0000-0000-000000000003';
+  select id into v_member_id from public.organization_members
+   where tenant_id='00000000-0000-0000-0000-000000000001'
+     and organization_id='80000000-0000-0000-0000-000000000002'
+     and user_id='10000000-0000-0000-0000-000000000003';
+  update public.organization_members set status='active' where id=v_member_id;
+  update public.organization_members set status='inactive' where id=v_member_id;
+  update public.organization_members set status='revoked' where id=v_member_id;
+  select count(*) into v_after from public.audit_logs
+   where entity_type='organization_member' and entity_id=v_member_id::text
+     and action in ('organization_member_reactivated','organization_member_suspended','organization_member_revoked')
+     and actor_user_id='10000000-0000-0000-0000-000000000002';
+  if v_after <> 3 then raise exception 'expected exactly three authenticated membership audit events, got %', v_after; end if;
+  if v_before < 0 then raise exception 'unreachable'; end if;
 end;
 $assert$;
 reset role;
