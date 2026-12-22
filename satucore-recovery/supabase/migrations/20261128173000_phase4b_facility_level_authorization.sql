@@ -66,6 +66,76 @@ before insert or update of tenant_id, organization_id, user_id, status
 on public.organization_members
 for each row execute function private.guard_organization_member_scope();
 
+create or replace function private.audit_organization_member_change()
+returns trigger
+language plpgsql
+security definer
+set search_path to ''
+as $function$
+declare
+  v_actor uuid := auth.uid();
+  v_action text;
+  v_old_status text;
+begin
+  if tg_op = 'INSERT' then
+    v_action := 'organization_member_assigned';
+    v_old_status := null;
+  else
+    if old.tenant_id is not distinct from new.tenant_id
+       and old.organization_id is not distinct from new.organization_id
+       and old.user_id is not distinct from new.user_id
+       and old.status is not distinct from new.status then
+      return new;
+    end if;
+
+    if old.organization_id is distinct from new.organization_id
+       or old.user_id is distinct from new.user_id then
+      v_action := 'organization_member_reassigned';
+    elsif new.status = 'inactive' then
+      v_action := 'organization_member_suspended';
+    elsif new.status = 'revoked' then
+      v_action := 'organization_member_revoked';
+    elsif new.status = 'active' and old.status in ('inactive','revoked') then
+      v_action := 'organization_member_reactivated';
+    else
+      v_action := 'organization_member_updated';
+    end if;
+    v_old_status := old.status;
+  end if;
+
+  insert into public.audit_logs (
+    tenant_id, actor_user_id, action, entity_type, entity_id, outcome, metadata
+  ) values (
+    new.tenant_id,
+    v_actor,
+    v_action,
+    'organization_member',
+    new.id::text,
+    'success',
+    jsonb_build_object(
+      'organization_id', new.organization_id,
+      'affected_user_id', new.user_id,
+      'old_status', v_old_status,
+      'new_status', new.status,
+      'old_organization_id', case when tg_op = 'UPDATE' then old.organization_id else null end,
+      'new_organization_id', new.organization_id,
+      'old_user_id', case when tg_op = 'UPDATE' then old.user_id else null end,
+      'new_user_id', new.user_id,
+      'source', 'database_trigger'
+    )
+  );
+  return new;
+end;
+$function$;
+
+drop trigger if exists trg_audit_organization_member_change on public.organization_members;
+create trigger trg_audit_organization_member_change
+after insert or update of tenant_id, organization_id, user_id, status
+on public.organization_members
+for each row execute function private.audit_organization_member_change();
+
+revoke all on function private.audit_organization_member_change() from public, anon, authenticated;
+
 create or replace function private.can_access_organization(p_tenant_id uuid, p_organization_id uuid)
 returns boolean
 language sql
