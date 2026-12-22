@@ -78,6 +78,8 @@ declare
   v_actor uuid := auth.uid();
   v_action text;
   v_old_status text;
+  v_old_organization_id uuid;
+  v_old_user_id uuid;
 begin
   if tg_op = 'INSERT' then
     v_action := 'organization_member_assigned';
@@ -103,6 +105,8 @@ begin
       v_action := 'organization_member_updated';
     end if;
     v_old_status := old.status;
+    v_old_organization_id := old.organization_id;
+    v_old_user_id := old.user_id;
   end if;
 
   insert into public.audit_logs (
@@ -119,9 +123,9 @@ begin
       'affected_user_id', new.user_id,
       'old_status', v_old_status,
       'new_status', new.status,
-      'old_organization_id', case when tg_op = 'UPDATE' then old.organization_id else null end,
+      'old_organization_id', v_old_organization_id,
       'new_organization_id', new.organization_id,
-      'old_user_id', case when tg_op = 'UPDATE' then old.user_id else null end,
+      'old_user_id', v_old_user_id,
       'new_user_id', new.user_id,
       'source', 'database_trigger'
     )
