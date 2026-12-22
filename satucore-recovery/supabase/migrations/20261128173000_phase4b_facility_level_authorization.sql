@@ -190,8 +190,74 @@ declare
   v_metadata_org_id uuid;
 begin
   if p_tenant_id is null or v_entity_id is null
-     or v_entity_id !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}p_tenant_id uuid, p_table_name text, p_row jsonb)
-returns boolean
+     or v_entity_id !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    return null;
+  end if;
+  v_id := v_entity_id::uuid;
+
+  if nullif(p_row->'metadata'->>'organization_id','') is not null then
+    if (p_row->'metadata'->>'organization_id') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+      return null;
+    end if;
+    v_metadata_org_id := (p_row->'metadata'->>'organization_id')::uuid;
+  end if;
+
+  if v_entity_type = 'data_import' then
+    select di.organization_id into v_org_id
+      from public.data_imports di
+     where di.id = v_id and di.tenant_id = p_tenant_id;
+  elsif v_entity_type = 'import_row' then
+    select di.organization_id into v_org_id
+      from public.import_rows ir
+      join public.data_imports di on di.id = ir.import_id and di.tenant_id = ir.tenant_id
+     where ir.id = v_id and ir.tenant_id = p_tenant_id;
+  elsif v_entity_type = 'patient' then
+    select p.organization_id into v_org_id
+      from public.patients p
+     where p.id = v_id and p.tenant_id = p_tenant_id;
+  elsif v_entity_type = 'patient_draft' then
+    select di.organization_id into v_org_id
+      from public.patient_drafts pd
+      join public.data_imports di on di.id = pd.import_id and di.tenant_id = pd.tenant_id
+     where pd.id = v_id and pd.tenant_id = p_tenant_id;
+  elsif v_entity_type = 'patient_identity_review_request' then
+    select r.organization_id into v_org_id
+      from public.patient_identity_review_requests r
+      join public.data_imports di on di.id = r.import_id and di.tenant_id = r.tenant_id
+     where r.id = v_id and r.tenant_id = p_tenant_id
+       and di.organization_id = r.organization_id;
+  elsif v_entity_type = 'fhir_resource' then
+    select p.organization_id into v_org_id
+      from public.fhir_resources fr
+      join public.patients p on p.id = fr.patient_id and p.tenant_id = fr.tenant_id
+     where fr.id = v_id and fr.tenant_id = p_tenant_id
+       and fr.patient_id is not null;
+  elsif v_entity_type = 'satusehat_connection' then
+    select sc.organization_id into v_org_id
+      from public.satusehat_connections sc
+     where sc.id = v_id and sc.tenant_id = p_tenant_id;
+  elsif v_entity_type = 'organization_member' then
+    select om.organization_id into v_org_id
+      from public.organization_members om
+     where om.id = v_id and om.tenant_id = p_tenant_id;
+  else
+    -- Unknown and operational event types are denied until a verified ownership path exists.
+    return null;
+  end if;
+
+  if v_org_id is null then
+    return null;
+  end if;
+  if v_metadata_org_id is not null and v_metadata_org_id <> v_org_id then
+    return null;
+  end if;
+  return v_org_id;
+exception when invalid_text_representation then
+  return null;
+end;
+$function$;
+
+create or replace function private.can_access_row(
 language plpgsql
 stable
 security definer
