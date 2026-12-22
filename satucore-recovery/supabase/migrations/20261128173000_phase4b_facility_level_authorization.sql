@@ -55,6 +55,8 @@ begin
       using errcode = '23514';
   end if;
 
+  -- Never accept the audit actor from a browser-supplied assigned_by value.
+  new.assigned_by := auth.uid();
   new.updated_at := now();
   return new;
 end;
