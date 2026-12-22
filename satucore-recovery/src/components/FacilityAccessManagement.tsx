@@ -46,8 +46,7 @@ export function FacilityAccessManagement({ workspace }: { workspace: Workspace }
       tenant_id: workspace.tenantId,
       user_id: userId,
       organization_id: organizationId,
-      status: "active",
-      assigned_by: workspace.userId
+      status: "active"
     }, { onConflict: "tenant_id,user_id,organization_id" });
     if (error) setMessage("Assignment was not saved: " + error.message);
     else {
