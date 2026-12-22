@@ -230,11 +230,66 @@ begin
   elsif p_table_name = 'audit_logs' then
     v_org_id := private.audit_event_organization(p_tenant_id, p_row);
     return private.can_access_organization(p_tenant_id, v_org_id);
-  elsif p_table_name in ('data_imports','encounters','identity_duplicate_findings',
-                         'integration_transactions','patient_identity_review_requests',
+  elsif p_table_name in ('data_imports','encounters','patient_identity_review_requests',
                          'patient_source_links','patients','practitioners',
                          'satusehat_connections','source_systems') then
     v_org_id := nullif(p_row->>'organization_id','')::uuid;
+  elsif p_table_name = 'identity_duplicate_findings' then
+    v_org_id := nullif(p_row->>'organization_id','')::uuid;
+    select di.organization_id into v_patient_org_id
+      from public.data_imports di
+     where di.id = nullif(p_row->>'import_id','')::uuid
+       and di.tenant_id = p_tenant_id;
+    if not found or v_patient_org_id is null
+       or (v_org_id is not null and v_org_id <> v_patient_org_id) then
+      return false;
+    end if;
+    v_org_id := v_patient_org_id;
+    if nullif(p_row->>'candidate_patient_id','') is not null then
+      select p.organization_id into v_patient_org_id
+        from public.patients p
+       where p.id = nullif(p_row->>'candidate_patient_id','')::uuid
+         and p.tenant_id = p_tenant_id;
+      if not found or v_patient_org_id is null or v_patient_org_id <> v_org_id then
+        return false;
+      end if;
+    end if;
+    if not exists (
+      select 1 from public.import_rows ir
+      join public.data_imports di on di.id = ir.import_id and di.tenant_id = ir.tenant_id
+      where ir.id = nullif(p_row->>'left_import_row_id','')::uuid
+        and ir.import_id = nullif(p_row->>'import_id','')::uuid
+        and ir.tenant_id = p_tenant_id and di.organization_id = v_org_id
+    ) then return false; end if;
+    if nullif(p_row->>'right_import_row_id','') is not null and not exists (
+      select 1 from public.import_rows ir
+      join public.data_imports di on di.id = ir.import_id and di.tenant_id = ir.tenant_id
+      where ir.id = nullif(p_row->>'right_import_row_id','')::uuid
+        and ir.tenant_id = p_tenant_id and di.organization_id = v_org_id
+    ) then return false; end if;
+  elsif p_table_name = 'integration_transactions' then
+    v_org_id := nullif(p_row->>'organization_id','')::uuid;
+    v_patient_org_id := null;
+    if nullif(p_row->>'connection_id','') is not null then
+      select sc.organization_id into v_patient_org_id
+        from public.satusehat_connections sc
+       where sc.id = nullif(p_row->>'connection_id','')::uuid
+         and sc.tenant_id = p_tenant_id;
+      if not found or v_patient_org_id is null then return false; end if;
+      if v_org_id is not null and v_org_id <> v_patient_org_id then return false; end if;
+      v_org_id := coalesce(v_org_id, v_patient_org_id);
+    end if;
+    if nullif(p_row->>'fhir_resource_id','') is not null then
+      select p.organization_id into v_patient_org_id
+        from public.fhir_resources fr
+        join public.patients p on p.id = fr.patient_id and p.tenant_id = fr.tenant_id
+       where fr.id = nullif(p_row->>'fhir_resource_id','')::uuid
+         and fr.tenant_id = p_tenant_id and fr.patient_id is not null;
+      if not found or v_patient_org_id is null then return false; end if;
+      if v_org_id is not null and v_org_id <> v_patient_org_id then return false; end if;
+      v_org_id := coalesce(v_org_id, v_patient_org_id);
+    end if;
+    if v_org_id is null then return false; end if;
   elsif p_table_name in ('clinical_documents','conditions','diagnostic_reports',
                          'fhir_resources','imaging_studies','medication_requests',
                          'observations','procedures','service_requests','specimens') then
@@ -2308,6 +2363,10 @@ commit;
     select sc.organization_id into v_org_id
       from public.satusehat_connections sc
      where sc.id = v_id and sc.tenant_id = p_tenant_id;
+  elsif v_entity_type = 'organization_member' then
+    select om.organization_id into v_org_id
+      from public.organization_members om
+     where om.id = v_id and om.tenant_id = p_tenant_id;
   else
     return null;
   end if;
