@@ -505,6 +505,14 @@ begin
     '{"entity_type":"patient","entity_id":"not-a-uuid","metadata":{}}'::jsonb
   ) then raise exception 'malformed audit entity ID was allowed'; end if;
   if not private.can_access_row(
+    '00000000-0000-0000-0000-000000000001','audit_logs',
+    '{"entity_type":"satusehat_operation","entity_id":"76000000-0000-0000-0000-000000000001","metadata":{"organization_id":"80000000-0000-0000-0000-000000000001","connection_id":"74000000-0000-0000-0000-000000000001","patient_id":"90000000-0000-0000-0000-000000000001"}}'::jsonb
+  ) then raise exception 'SATUSEHAT operation with matching connection, Patient and Organization was denied'; end if;
+  if private.can_access_row(
+    '00000000-0000-0000-0000-000000000001','audit_logs',
+    '{"entity_type":"satusehat_operation","entity_id":"76000000-0000-0000-0000-000000000001","metadata":{"organization_id":"80000000-0000-0000-0000-000000000002","connection_id":"74000000-0000-0000-0000-000000000001","patient_id":"90000000-0000-0000-0000-000000000001"}}'::jsonb
+  ) then raise exception 'SATUSEHAT operation with conflicting metadata Organization was allowed'; end if;
+  if not private.can_access_row(
     '00000000-0000-0000-0000-000000000001','identity_duplicate_findings',
     '{"tenant_id":"00000000-0000-0000-0000-000000000001","organization_id":null,"import_id":"70000000-0000-0000-0000-000000000001","left_import_row_id":"73000000-0000-0000-0000-000000000001","right_import_row_id":null,"candidate_patient_id":"90000000-0000-0000-0000-000000000001"}'::jsonb
   ) then raise exception 'nullable duplicate finding with consistent import and Patient ownership was denied'; end if;
