@@ -143,7 +143,7 @@ as $function$
 declare
   v_entity_type text := p_row->>'entity_type';
   v_entity_id text := p_row->>'entity_id';
-  v_id uuid; v_org_id uuid; v_metadata_org_id uuid;
+  v_id uuid; v_org_id uuid; v_metadata_org_id uuid; v_reference_org_id uuid;
 begin
   if p_tenant_id is null or v_entity_id is null
      or v_entity_id !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then return null; end if;
@@ -186,11 +186,11 @@ begin
     end if;
     if nullif(p_row->'metadata'->>'patient_id','') is not null then
       if (p_row->'metadata'->>'patient_id') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then return null; end if;
-      select p.organization_id into v_metadata_org_id from public.patients p
+      select p.organization_id into v_reference_org_id from public.patients p
        where p.id=(p_row->'metadata'->>'patient_id')::uuid and p.tenant_id=p_tenant_id;
-      if not found or v_metadata_org_id is null then return null; end if;
-      if v_org_id is not null and v_org_id<>v_metadata_org_id then return null; end if;
-      v_org_id := v_metadata_org_id;
+      if not found or v_reference_org_id is null then return null; end if;
+      if v_org_id is not null and v_org_id<>v_reference_org_id then return null; end if;
+      v_org_id := v_reference_org_id;
     end if;
     if v_org_id is null then return null; end if;
   else return null;
@@ -280,6 +280,7 @@ begin
       select 1 from public.import_rows ir join public.data_imports di
        on di.id=ir.import_id and di.tenant_id=ir.tenant_id
       where ir.id=nullif(p_row->>'right_import_row_id','')::uuid
+        and ir.import_id=nullif(p_row->>'import_id','')::uuid
         and ir.tenant_id=p_tenant_id and di.organization_id=v_org_id
     ) then return false; end if;
   elsif p_table_name = 'integration_transactions' then
