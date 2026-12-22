@@ -162,7 +162,7 @@ $function$;
 
 drop trigger if exists trg_audit_organization_member_change on public.organization_members;
 create trigger trg_audit_organization_member_change
-after insert or update of tenant_id, organization_id, user_id, status or delete
+after insert or update of tenant_id, organization_id, user_id, status
 on public.organization_members
 for each row execute function private.audit_organization_member_change();
 
@@ -282,6 +282,8 @@ exception when invalid_text_representation then
   return null;
 end;
 $function$;
+
+revoke all on function private.audit_event_organization(uuid, jsonb) from public, anon, authenticated;
 
 create or replace function private.can_access_row(
 language plpgsql
@@ -531,12 +533,11 @@ create policy organization_members_update on public.organization_members
   for update to authenticated
   using (private.has_tenant_role(tenant_id, array['tenant_admin']::text[]))
   with check (private.has_tenant_role(tenant_id, array['tenant_admin']::text[]));
+-- Memberships are revoked by status change, not hard deletion, preserving audit lineage.
 drop policy if exists organization_members_delete on public.organization_members;
-create policy organization_members_delete on public.organization_members
-  for delete to authenticated
-  using (private.has_tenant_role(tenant_id, array['tenant_admin']::text[]));
 
-grant select, insert, update, delete on public.organization_members to authenticated;
+grant select, insert, update on public.organization_members to authenticated;
+revoke delete on public.organization_members from authenticated;
 revoke all on function private.guard_organization_member_scope() from public, anon, authenticated;
 revoke all on function private.can_access_organization(uuid, uuid) from public, anon;
 revoke all on function private.can_access_row(uuid, text, jsonb) from public, anon;
