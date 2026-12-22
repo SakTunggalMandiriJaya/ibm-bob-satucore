@@ -109,6 +109,32 @@ begin
     v_old_user_id := old.user_id;
   end if;
 
+  if tg_op = 'DELETE' then
+    insert into public.audit_logs (
+      tenant_id, actor_user_id, action, entity_type, entity_id, outcome, metadata
+    ) values (
+      old.tenant_id,
+      v_actor,
+      'organization_member_revoked',
+      'organization_member',
+      old.id::text,
+      'success',
+      jsonb_build_object(
+        'organization_id', old.organization_id,
+        'affected_user_id', old.user_id,
+        'old_status', old.status,
+        'new_status', null,
+        'old_organization_id', old.organization_id,
+        'new_organization_id', null,
+        'old_user_id', old.user_id,
+        'new_user_id', null,
+        'source', 'database_trigger',
+        'change_type', 'deleted'
+      )
+    );
+    return old;
+  end if;
+
   insert into public.audit_logs (
     tenant_id, actor_user_id, action, entity_type, entity_id, outcome, metadata
   ) values (
@@ -136,7 +162,7 @@ $function$;
 
 drop trigger if exists trg_audit_organization_member_change on public.organization_members;
 create trigger trg_audit_organization_member_change
-after insert or update of tenant_id, organization_id, user_id, status
+after insert or update of tenant_id, organization_id, user_id, status or delete
 on public.organization_members
 for each row execute function private.audit_organization_member_change();
 
