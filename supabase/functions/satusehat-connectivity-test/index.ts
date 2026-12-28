@@ -7,12 +7,13 @@ import {
   isActiveMembershipForTenant,
   isKnownAction,
   isPermittedIdentifierSystem,
+  NIK_IDENTIFIER_SYSTEM,
+  redactSensitiveText,
   summarizePatientResponse
 } from "./policy.mjs";
 
 const BASE = "https://api-satusehat-stg.dto.kemkes.go.id";
 const FHIR = `${BASE}/fhir-r4/v1`;
-const NIK_SYSTEM = "https://fhir.kemkes.go.id/id/nik";
 
 // CORS is required for browser calls from the SATUCORE localhost app.
 // This endpoint does not use cookie authentication: every operation still
@@ -77,15 +78,8 @@ async function getToken(clientId: string, clientSecret: string) {
 
   if (!response.ok || !body.access_token) {
     // Allow-listed and redacted diagnostics only. Never log credentials or tokens.
-    const redact = (value: unknown) => {
-      let text = String(value ?? "").slice(0, 500);
-      for (const secret of [clientId, clientSecret]) {
-        if (secret) text = text.split(secret).join("[redacted]");
-      }
-      return text
-        .replace(/(client_secret|client_id|access_token|refresh_token|authorization)(\\s*[:=]\\s*["']?)[^\\s,"'&<}]*/gi, "$1$2[redacted]")
-        .replace(/Bearer\\s+[^\\s"'<>]+/gi, "Bearer [redacted]");
-    };
+    const redact = (value: unknown) =>
+      redactSensitiveText(value, [clientId, clientSecret]);
     const providerError = {
       error: redact(body.error),
       error_description: redact(body.error_description),
@@ -637,7 +631,7 @@ Deno.serve(async (req: Request) => {
       ).trim();
 
       const system = String(
-        input.system ?? NIK_SYSTEM
+        input.system ?? NIK_IDENTIFIER_SYSTEM
       ).trim();
 
       if (
