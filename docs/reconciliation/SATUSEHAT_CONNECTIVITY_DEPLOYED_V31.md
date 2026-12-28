@@ -15,7 +15,7 @@ The deployed Edge Function v31 contained implementation that was absent from the
 ## Recovered files
 
 - `supabase/functions/satusehat-connectivity-test/index.ts`
-- `supabase/functions/satusehat-connectivity-test/policy.mjs`
+- `supabase/functions/satusehat-connectivity-test/policy.mjs`\n- `supabase/functions/satusehat-connectivity-test/policy.test.mjs` (new regression tests)
 
 The file contents were copied verbatim from the Supabase function inspection response for deployed version 31. No credentials, environment values, patient identifiers, or runtime database records were copied.
 
@@ -33,7 +33,7 @@ The file contents were copied verbatim from the Supabase function inspection res
 
 The deployed response contract returns the upstream HTTP status and a minimized resource summary. For a failed FHIR search returning `OperationOutcome`, the summary does not preserve the provider's issue code, severity, or diagnostics. Therefore an HTTP 400 remains a provider rejection, not evidence that no Patient exists.
 
-A separate, reviewed follow-up should add allow-listed, redacted OperationOutcome diagnostics and automated tests. This recovery commit deliberately does not change the deployed behavior or invent a provider error interpretation.
+The recovery branch now adds a minimized OperationOutcome summary containing issue count, allow-listed severity and bounded issue code. Raw diagnostics are deliberately omitted because they may contain patient identifiers or credentials. This preserves useful error classification without exposing untrusted provider text. The upstream HTTP status remains authoritative; HTTP 400 is not interpreted as proof that a Patient does not exist.
 
 ## Safety and deployment boundary
 
