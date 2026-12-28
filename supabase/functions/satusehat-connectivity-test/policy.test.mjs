@@ -35,7 +35,7 @@ Deno.test("OAuth credential fields and bearer tokens are redacted", () => {
 Deno.test("configured secrets are redacted in raw and URL-encoded forms", () => {
   const secret = "client secret/value";
   const encoded = encodeURIComponent(secret);
-  const redacted = redactSensitiveText(`raw=${secret}; encoded=${encoded}; bearer Bearer opaque-token`, [secret]);
+  const redacted = redactSensitiveText(`raw=${secret}; encoded=${encoded}; Bearer opaque-token`, [secret]);
   assert(!redacted.includes(secret), "raw configured secret leaked");
   assert(!redacted.includes(encoded), "encoded configured secret leaked");
   assert(!redacted.includes("opaque-token"), "bearer token leaked");
