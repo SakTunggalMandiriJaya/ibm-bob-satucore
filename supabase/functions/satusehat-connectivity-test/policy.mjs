@@ -40,7 +40,7 @@ export function redactSensitiveText(value, secrets = []) {
   for (const secretValue of secrets) {
     const secret = String(secretValue ?? "");
     if (!secret) continue;
-    for (const candidate of new Set([secret, encodeURIComponent(secret), new URLSearchParams({ value: secret }).toString().slice(6)])) {
+    for (const candidate of new Set([secret, encodeURIComponent(secret), encodeURIComponent(secret).replace(/%20/g, "+")])) {
       if (candidate) text = text.split(candidate).join("[redacted]");
     }
   }
