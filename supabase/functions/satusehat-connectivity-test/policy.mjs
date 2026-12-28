@@ -45,8 +45,8 @@ export function redactSensitiveText(value, secrets = []) {
     }
   }
   return text
-    .replace(/(client_secret|client_id|access_token|refresh_token|authorization)(\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,"'&;}]+)/gi, "$1$2[redacted]")
-    .replace(/Bearer\s+[^\s"'<>;,}]+/gi, "Bearer [redacted]");
+    .replace(/Bearer\s+[^\s"'<>;,}]+/gi, "Bearer [redacted]")
+    .replace(/(client_secret|client_id|access_token|refresh_token|authorization)(\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,"'&;}]+)/gi, "$1$2[redacted]");
 }
 
 const SAFE_ISSUE_SEVERITIES = new Set(["fatal", "error", "warning", "information"]);
