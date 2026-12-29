@@ -69,11 +69,15 @@ async function readBoundedBody(body: ReadableStream<Uint8Array> | null, maxBytes
 }
 
 function normalizeName(value: unknown): string | null {
-  const clean = (text: unknown) => typeof text === "string" ? text.trim().replace(/\s+/g, " ") : "";
+  const clean = (text: unknown) => typeof text === "string" ? text.trim().replace(/\\s+/g, " ") : "";
   if (typeof value === "string") return clean(value).toLocaleLowerCase("id-ID") || null;
-  if (!Array.isArray(value)) return null;
-  const official = value.filter((item: any) => item && typeof item === "object" && item.use === "official");
-  const candidates = official.length ? official : value.filter((item: any) => item && typeof item === "object");
+  const rows = Array.isArray(value) ? value : value && typeof value === "object" ? [value] : [];
+  if (rows.length && rows.every((item) => typeof item === "string")) {
+    const names = [...new Set(rows.map(clean).filter(Boolean).map((name) => name.toLocaleLowerCase("id-ID")))];
+    return names.length === 1 ? names[0] : null;
+  }
+  const official = rows.filter((item: any) => item && typeof item === "object" && item.use === "official");
+  const candidates = official.length ? official : rows.filter((item: any) => item && typeof item === "object");
   const names = candidates.map((item: any) => {
     const text = clean(item.text);
     if (text) return text;
@@ -84,7 +88,6 @@ function normalizeName(value: unknown): string | null {
   const unique = [...new Set(names.map((name) => name.toLocaleLowerCase("id-ID")))];
   return unique.length === 1 ? unique[0] : null;
 }
-
 function normalizeGender(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const normalized = value.trim().toLowerCase();
