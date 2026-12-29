@@ -21,6 +21,10 @@ MAX_MPI_ENTRIES = 100
 MAX_IHS_VALUES = 100
 MAX_FHIR_RESPONSE_BYTES = 2_000_000
 LOGGER = logging.getLogger(__name__)
+
+class ReplayDetected(Exception):
+    """A signed assertion identifier has already been consumed."""
+
 MPI_ROLES = {"tenant_admin", "clinic_admin", "data_manager", "clinician", "reviewer"}
 MAX_BODY_BYTES = 16384
 
@@ -150,7 +154,7 @@ def _consume_assertion_once(jti, expires):
         response = getattr(exc, "response", {})
         code = ((response.get("Error") or {}).get("Code"))
         if code == "ConditionalCheckFailedException":
-            raise ValueError("MPI assertion replay rejected") from exc
+            raise ReplayDetected("MPI assertion replay rejected") from exc
         raise
 
 
@@ -257,6 +261,8 @@ def lambda_handler(event, context):
             "organization_id": local_org, "satusehat_organization_id": sat_org,
             "match_count": count, "ihs_numbers": ihs_numbers
         })
+    except ReplayDetected:
+        return _response(409, {"success": False, "error": "MPI assertion has already been used"})
     except (ValueError, KeyError, json.JSONDecodeError):
         LOGGER.warning("mpi_bridge_rejected stage=%s", stage)
         return _response(400, {"success": False, "stage": stage, "error": "Invalid MPI request or bridge configuration"})
