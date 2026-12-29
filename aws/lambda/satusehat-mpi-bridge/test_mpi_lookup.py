@@ -46,6 +46,7 @@ def valid_claims(now=1_800_000_000):
         "patient_id": "patient-1",
         "nik_hash": hashlib.sha256(b"1234567890123456").hexdigest(),
         "credential_fingerprint": hashlib.sha256(b"client:secret").hexdigest(),
+        "jti": "123e4567-e89b-42d3-a456-426614174000",
         "iat": now,
         "exp": now + 60,
     }
@@ -107,6 +108,22 @@ class AssertionTests(unittest.TestCase):
     def test_non_canonical_base64url_rejected(self):
         with self.assertRaises(ValueError):
             mpi._b64url_decode("ab=c")
+
+
+class ReplayTests(unittest.TestCase):
+    @mock.patch.dict(mpi.os.environ, {"MPI_REPLAY_TABLE": "satucore-mpi-bridge-replay"})
+    @mock.patch.object(mpi.DYNAMODB, "put_item")
+    def test_replay_item_uses_atomic_conditional_put_and_expiry(self, put_item):
+        mpi._consume_assertion_once("123e4567-e89b-42d3-a456-426614174000", 1800000060)
+        put_item.assert_called_once()
+        args = put_item.call_args.kwargs
+        self.assertEqual(args["ConditionExpression"], "attribute_not_exists(#jti)")
+        self.assertEqual(args["Item"]["expires_at"]["N"], "1800000060")
+
+    @mock.patch.dict(mpi.os.environ, {}, clear=True)
+    def test_missing_replay_table_fails_closed(self):
+        with self.assertRaises(RuntimeError):
+            mpi._consume_assertion_once("123e4567-e89b-42d3-a456-426614174000", 1800000060)
 
 
 class BundleTests(unittest.TestCase):
@@ -182,6 +199,28 @@ class HandlerTests(unittest.TestCase):
         response = mpi.lambda_handler({"headers": {}, "body": "{}"}, None)
         self.assertEqual(response["statusCode"], 403)
         self.assertNotIn("patient_bridge", mpi.__dict__)
+
+    def test_too_many_bundle_entries_rejected(self):
+        body = {"resourceType": "Bundle", "entry": [
+            {"resource": {"resourceType": "Patient", "identifier": []}}
+            for _ in range(mpi.MAX_MPI_ENTRIES + 1)
+        ]}
+        with self.assertRaises(ValueError):
+            self.read(body)
+
+    def test_invalid_official_ihs_rejected(self):
+        body = {"resourceType": "Bundle", "entry": [{
+            "resource": {"resourceType": "Patient", "identifier": [{
+                "system": "https://fhir.kemkes.go.id/id/ihs-number", "use": "official", "value": "BAD-IHS!"
+            }]}
+        }]}
+        with self.assertRaises(ValueError):
+            self.read(body)
+
+    def test_oversized_bundle_rejected(self):
+        response = io.BytesIO(b" " * (mpi.MAX_FHIR_RESPONSE_BYTES + 1))
+        with self.assertRaises(ValueError):
+            mpi._read_bundle(response)
 
 
 if __name__ == "__main__":
