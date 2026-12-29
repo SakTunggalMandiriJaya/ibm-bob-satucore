@@ -12,7 +12,12 @@ from unittest import mock
 
 # The Lambda runtime supplies boto3; stub Secrets Manager for unit tests.
 fake_boto3 = types.ModuleType("boto3")
-fake_boto3.client = lambda *_args, **_kwargs: object()
+class FakeAwsClient:
+    def put_item(self, **_kwargs):
+        return {}
+    def get_secret_value(self, **_kwargs):
+        return {"SecretString": "test-secret"}
+fake_boto3.client = lambda *_args, **_kwargs: FakeAwsClient()
 sys.modules.setdefault("boto3", fake_boto3)
 
 MODULE_PATH = pathlib.Path(__file__).with_name("mpi_lookup.py")
