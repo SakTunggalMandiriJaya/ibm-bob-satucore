@@ -1,0 +1,48 @@
+name: SATUSEHAT MPI Bridge Tests
+
+on:
+  pull_request:
+    paths:
+      - "aws/lambda/satusehat-mpi-authorizer/**"
+      - "aws/lambda/satusehat-mpi-bridge/**"
+      - "supabase/functions/satusehat-mpi-lookup/**"
+      - ".github/workflows/satusehat-mpi-bridge-tests.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "aws/lambda/satusehat-mpi-authorizer/**"
+      - "aws/lambda/satusehat-mpi-bridge/**"
+      - "supabase/functions/satusehat-mpi-lookup/**"
+      - ".github/workflows/satusehat-mpi-bridge-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  mpi-bridge-unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Run MPI authorizer unit tests
+        working-directory: aws/lambda/satusehat-mpi-authorizer
+        run: python -m unittest -v test_authorizer.py
+      - name: Run MPI bridge unit tests
+        working-directory: aws/lambda/satusehat-mpi-bridge
+        run: python -m unittest -v test_mpi_lookup.py
+  mpi-edge-function-typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Type-check MPI Edge Function
+        run: deno check --node-modules-dir=auto supabase/functions/satusehat-mpi-lookup/index.ts
