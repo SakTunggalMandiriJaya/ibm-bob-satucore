@@ -42,7 +42,7 @@ function base64Url(bytes: Uint8Array): string {
 }
 
 async function signBridgeAssertion(claims: Record<string, string | number>) {
-  const secret = Deno.env.get("SATUSEHAT_BRIDGE_ASSERTION_SECRET") ?? "";
+  const secret = Deno.env.get("SATUSEHAT_MPI_BRIDGE_ASSERTION_SECRET") ?? Deno.env.get("SATUSEHAT_BRIDGE_ASSERTION_SECRET") ?? "";
   if (new TextEncoder().encode(secret).length < 32) throw new MpiError("bridge_assertion_secret_invalid");
   const header = base64Url(new TextEncoder().encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
   const payload = base64Url(new TextEncoder().encode(JSON.stringify(claims)));
@@ -244,8 +244,8 @@ Deno.serve(async (req: Request) => {
         satusehatOrganizationId: organization.satusehat_organization_id,
         patientId, operation: "patient_get", ihsNumber,
         clientId, clientSecret, authToken: authorization.slice(7),
-      });
-      const remote = result.patient as Record<string, unknown> | null;
+      }) as { outcome: string; matchCount: number; patient: Record<string, unknown> | null };
+      const remote = result.patient;
       const localName = getOfficialName(patient.name);
       const localBirthDate = typeof patient.birth_date === "string" ? patient.birth_date : null;
       const localGender = typeof patient.administrative_gender === "string" ? patient.administrative_gender.trim().toLowerCase() : null;
