@@ -108,17 +108,17 @@ async function callPatientGet(args: {
   clientId: string; clientSecret: string; authToken: string;
 }) {
   const endpoint = Deno.env.get("SATUSEHAT_AWS_PATIENT_GET_URL");
-  const secret = Deno.env.get("SATUSEHAT_PATIENT_GET_ASSERTION_SECRET");
+  const secret = Deno.env.get("SATUSEHAT_MPI_BRIDGE_ASSERTION_SECRET");
   if (!endpoint || !secret) throw new VerificationError("aws_patient_bridge_not_configured");
   let url: URL;
   try { url = new URL(endpoint); } catch { throw new VerificationError("aws_patient_bridge_url_invalid"); }
   if (url.protocol !== "https:" || url.hostname !== BRIDGE_HOST || url.port || url.username || url.password ||
-      url.pathname !== "/patient-get" || url.search || url.hash) {
+      url.pathname !== "/mpi-lookup" || url.search || url.hash) {
     throw new VerificationError("aws_patient_bridge_url_invalid");
   }
   const now = Math.floor(Date.now() / 1000);
   const assertion = await signAssertion({
-    iss: "satucore-patient-get", aud: "satucore-patient-get-bridge", purpose: "patient_get",
+    iss: "satucore-mpi-lookup", aud: "satucore-mpi-lookup-bridge", purpose: "patient_get",
     sub: args.userId, tenant_id: args.tenantId, role: args.role,
     organization_id: args.localOrganizationId, satusehat_organization_id: args.satusehatOrganizationId,
     patient_id: args.patientId, ihs_hash: await sha256Hex(args.ihs),
@@ -146,12 +146,12 @@ async function callPatientGet(args: {
     throw new VerificationError("aws_patient_bridge_invalid_response", response.status);
   }
   if (!response.ok) throw new VerificationError("aws_patient_bridge_http_error", response.status);
-  if (!result || result.success !== true || !["resource_found", "not_found"].includes(result.outcome)) {
+  if (!result || result.success !== true || !["match_found", "not_found"].includes(result.outcome)) {
     throw new VerificationError("aws_patient_bridge_invalid_response", response.status);
   }
-  if (result.outcome === "not_found") return { outcome: "not_found", patient: null };
+  if (result.outcome === "not_found") { if (result.match_count !== 0 || result.patient !== null) throw new VerificationError("aws_patient_bridge_patient_invalid", response.status); return { outcome: "not_found", patient: null }; }
   const patient = result.patient;
-  if (!patient || patient.id !== args.ihs || typeof patient !== "object") {
+  if (!patient || patient.id !== args.ihs || typeof patient !== "object" || result.match_count !== 1 || !Array.isArray(patient.name)) {
     throw new VerificationError("aws_patient_bridge_patient_invalid", response.status);
   }
   return { outcome: "resource_found", patient };
