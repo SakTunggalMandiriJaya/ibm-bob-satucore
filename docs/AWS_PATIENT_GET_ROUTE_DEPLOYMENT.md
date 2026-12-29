@@ -61,3 +61,36 @@ Supabase Edge Functions must call only the pinned AWS API Gateway hostname. They
 ## Deployment is not authorized by this document
 
 No API Gateway route, Lambda permission, stage deployment, Supabase secret, or Edge Function deployment is performed by adding this file. Those are separate release actions requiring review and explicit authorization.
+
+## Additional live inspection — 2026-12-29
+
+The existing preflight route is confirmed live; it is not missing:
+
+- Route: `POST /facility-preflight`, RouteId `0rezlyj`
+- IntegrationId: `9yv1by2`, AWS_PROXY, payload format 2.0
+- Lambda: `satucore-satusehat-facility-preflight`
+- Lambda runtime/handler: Python 3.13, `facility_preflight.lambda_handler`
+- Live code SHA-256 (base64): `xpD3FAmRH2Pv3wowFbpToQ219WQ6Y4+yOCuT3kzNNRI=`
+- Last modified: `2026-12-08T17:17:40Z`
+- Authorizer: `satucore-facility-preflight-authorizer`, ID `mlohtd`, REQUEST authorizer, TTL 0
+- Authorizer identity sources: `Authorization` and `X-SATUCORE-Tenant-Id`
+- Lambda role: `SATUCORE-SATUSEHAT-FacilityPreflightRole`
+- Runtime environment variable names: `BRIDGE_ASSERTION_SECRET_ARN`, `ORGANIZATION_SECRET_MAP` (values intentionally not read)
+- Role policy grants Secrets Manager read only for Tenant A/Tenant B Sandbox secrets and the facility-preflight assertion secret; CloudWatch log write is scoped to this function.
+- Existing Lambda invoke permission is scoped to this API's `POST/facility-preflight` route.
+
+The latest visible preflight Lambda log stream on 2026-12-29 contains only INIT/START/END/REPORT records and a successful runtime completion. It does not prove the SATUSEHAT OAuth/FHIR result.
+
+## Repository/deployment drift confirmed
+
+The current `main` source of `supabase/functions/satusehat-connectivity-test/index.ts` performs OAuth and FHIR calls directly from the Edge Function. The existing AWS preflight route is separate and has its own authorizer, assertion secret and Lambda. The source tree contains no corresponding preflight Lambda source file.
+
+The live Lambda deployment package is not readable through the connected AWS role's S3 access (GetObject returned AccessDenied). Therefore its signed assertion contract, request body contract, exact response shape, and provider-call implementation cannot be independently verified from the package. Do not guess those contracts or change the live Lambda.
+
+## Required implementation sequence
+
+1. Obtain the exact source package or its reviewed source repository/commit for `satucore-satusehat-facility-preflight` and its authorizer.
+2. Verify the JWT/assertion claims, tenant-to-secret mapping, request body, output schema, logging redaction, SATUSEHAT OAuth/FHIR paths and failure behavior.
+3. Add an authenticated Supabase Edge Function adapter that forwards the verified user JWT and signed bridge assertion to the existing `POST /facility-preflight` route. Keep tenant/facility membership checks server-side and preserve `verify_jwt=true`.
+4. Add integration tests for missing/invalid JWT, cross-tenant request, facility mismatch, bad assertion, timeout, upstream errors, and success with synthetic Sandbox fixtures.
+5. Deploy only after the contract and tests are reviewed. Do not change API Gateway routes or the live preflight Lambda; they already exist.
