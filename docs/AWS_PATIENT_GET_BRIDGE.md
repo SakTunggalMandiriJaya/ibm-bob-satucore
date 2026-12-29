@@ -44,8 +44,8 @@ The deployed bridge currently performs `GET {FHIR_PATIENT_URL}/{IHS}`, where `FH
 ## Supabase adapter
 
 `supabase/functions/satusehat-patient-verify/index.ts` must:
-- Pin endpoint host to `vpwt4mhknc.execute-api.ap-southeast-3.amazonaws.com` and path to `/mpi-lookup`.
-- Use `SATUSEHAT_MPI_BRIDGE_ASSERTION_SECRET`.
+- Read the existing endpoint from `SATUSEHAT_AWS_MPI_LOOKUP_URL`; pin host to `vpwt4mhknc.execute-api.ap-southeast-3.amazonaws.com` and path to `/mpi-lookup`.
+- Use the existing `SATUSEHAT_MPI_BRIDGE_ASSERTION_SECRET` secret. Do not create a separate Patient GET secret.
 - Sign the deployed issuer/audience above, with `purpose=patient_get`.
 - Send the exact request body and headers above.
 - Accept only the exact found/not-found response contracts; require `match_count=1` for found and `match_count=0` with null patient for not-found.
