@@ -1,0 +1,54 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: SATUCORE MPI bridge one-time assertion replay store and narrowly scoped Lambda permission.
+
+Parameters:
+  BridgeLambdaRoleName:
+    Type: String
+    Default: SATUCORE-SATUSEHAT-MPIBridgeRole
+    Description: Existing MPI bridge Lambda execution role name.
+
+Resources:
+  MpiBridgeReplayTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: satucore-satusehat-mpi-bridge-replay
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: jti
+          AttributeType: S
+      KeySchema:
+        - AttributeName: jti
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+
+  MpiBridgeReplayPutPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: SATUCORE-MPIBridge-ReplayPutOnly
+      Description: Allows the MPI bridge Lambda to consume one-time assertion identifiers only.
+      Roles:
+        - !Ref BridgeLambdaRoleName
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: PutReplayIdentifierOnly
+            Effect: Allow
+            Action:
+              - dynamodb:PutItem
+            Resource: !GetAtt MpiBridgeReplayTable.Arn
+
+Outputs:
+  ReplayTableName:
+    Description: Configure as the Lambda environment variable MPI_REPLAY_TABLE.
+    Value: !Ref MpiBridgeReplayTable
+  ReplayTableArn:
+    Value: !GetAtt MpiBridgeReplayTable.Arn
+  ReplayPolicyName:
+    Value: !Ref MpiBridgeReplayPutPolicy
