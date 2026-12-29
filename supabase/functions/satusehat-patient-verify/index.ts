@@ -69,7 +69,7 @@ async function readBoundedBody(body: ReadableStream<Uint8Array> | null, maxBytes
 }
 
 function normalizeName(value: unknown): string | null {
-  const clean = (text: unknown) => typeof text === "string" ? text.trim().replace(/\\s+/g, " ") : "";
+  const clean = (text: unknown) => typeof text === "string" ? text.trim().replace(/\s+/g, " ") : "";
   if (typeof value === "string") return clean(value).toLocaleLowerCase("id-ID") || null;
   const rows = Array.isArray(value) ? value : value && typeof value === "object" ? [value] : [];
   if (rows.length && rows.every((item) => typeof item === "string")) {
