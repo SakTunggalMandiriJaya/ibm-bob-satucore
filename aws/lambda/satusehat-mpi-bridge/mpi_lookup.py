@@ -159,9 +159,17 @@ def _consume_assertion_once(jti, expires):
 
 
 def _read_bundle(response):
-    raw = response.read(MAX_FHIR_RESPONSE_BYTES + 1)
-    if len(raw) > MAX_FHIR_RESPONSE_BYTES:
-        raise ValueError("MPI Bundle response too large")
+    chunks = []
+    total_bytes = 0
+    while True:
+        chunk = response.read(min(65536, MAX_FHIR_RESPONSE_BYTES + 1 - total_bytes))
+        if not chunk:
+            break
+        total_bytes += len(chunk)
+        if total_bytes > MAX_FHIR_RESPONSE_BYTES:
+            raise ValueError("MPI Bundle response too large")
+        chunks.append(chunk)
+    raw = b"".join(chunks)
     body = json.loads(raw.decode("utf-8"))
     if not isinstance(body, dict) or body.get("resourceType") != "Bundle" or not isinstance(body.get("entry"), list):
         raise ValueError("Invalid MPI Bundle")
