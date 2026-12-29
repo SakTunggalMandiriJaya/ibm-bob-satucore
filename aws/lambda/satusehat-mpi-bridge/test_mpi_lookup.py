@@ -114,6 +114,18 @@ class AssertionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             mpi._b64url_decode("ab=c")
 
+    def test_missing_jti_rejected(self):
+        claims = valid_claims(self.now)
+        del claims["jti"]
+        with self.assertRaises(ValueError):
+            self.verify(claims)
+
+    def test_invalid_jti_rejected(self):
+        claims = valid_claims(self.now)
+        claims["jti"] = "not-a-uuid"
+        with self.assertRaises(ValueError):
+            self.verify(claims)
+
 
 class ReplayTests(unittest.TestCase):
     @mock.patch.dict(mpi.os.environ, {"MPI_REPLAY_TABLE": "satucore-mpi-bridge-replay"})
@@ -211,7 +223,7 @@ class HandlerTests(unittest.TestCase):
             for _ in range(mpi.MAX_MPI_ENTRIES + 1)
         ]}
         with self.assertRaises(ValueError):
-            self.read(body)
+            mpi._read_bundle(io.BytesIO(json.dumps(body).encode()))
 
     def test_invalid_official_ihs_rejected(self):
         body = {"resourceType": "Bundle", "entry": [{
@@ -220,7 +232,7 @@ class HandlerTests(unittest.TestCase):
             }]}
         }]}
         with self.assertRaises(ValueError):
-            self.read(body)
+            mpi._read_bundle(io.BytesIO(json.dumps(body).encode()))
 
     def test_oversized_bundle_rejected(self):
         response = io.BytesIO(b" " * (mpi.MAX_FHIR_RESPONSE_BYTES + 1))
