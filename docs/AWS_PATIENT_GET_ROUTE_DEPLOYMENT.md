@@ -94,3 +94,27 @@ The live Lambda deployment package is not readable through the connected AWS rol
 3. Add an authenticated Supabase Edge Function adapter that forwards the verified user JWT and signed bridge assertion to the existing `POST /facility-preflight` route. Keep tenant/facility membership checks server-side and preserve `verify_jwt=true`.
 4. Add integration tests for missing/invalid JWT, cross-tenant request, facility mismatch, bad assertion, timeout, upstream errors, and success with synthetic Sandbox fixtures.
 5. Deploy only after the contract and tests are reviewed. Do not change API Gateway routes or the live preflight Lambda; they already exist.
+
+## Contract reconciliation — uploaded AWS packages reviewed
+
+The two packages supplied on 2026-12-29 are specifically:
+
+- `satucore-satusehat-facility-preflight.zip`: contains `facility_preflight.py` and `patient_bridge.py`. The first implements the existing `POST /facility-preflight` contract. The companion `patient_bridge.py` implements the Patient submission bridge contract (approved FHIR Patient POST), not the MPI bridge's `patient_get` operation.
+- `satucore-satusehat-facility-preflight-authorizer.zip`: contains the authorizer for the facility-preflight route. It authenticates the Supabase user and checks active tenant membership/tenant status for that route.
+
+These packages are **not** the deployment package for `satucore-satusehat-mpi-bridge` and must not be used to define its `patient_get` assertion or response contract. The facility-preflight authorizer is also not interchangeable with the MPI bridge authorizer.
+
+Accordingly, the Patient GET adapter's existing assertion claims and response validation remain unverified against the currently deployed MPI bridge until that exact Lambda package (or the exact reviewed source commit) is inspected. Do not deploy the Patient GET adapter or create its route on the basis of the facility-preflight ZIPs.
+
+A separate source defect was corrected in `satusehat-patient-verify/index.ts`: whitespace normalization now uses the whitespace character class rather than matching a literal backslash followed by `s`. This is a local comparison correctness fix only; it does not resolve the AWS bridge contract gate.
+
+## Exact remaining evidence required
+
+Retrieve the deployment package for Lambda `satucore-satusehat-mpi-bridge` (not the facility-preflight function) and inspect its `lambda_function.py` for:
+- `patient_get` operation dispatch;
+- exact required assertion issuer, audience, purpose and claim names;
+- exact request headers and JSON body;
+- IHS hash and replay/JTI enforcement;
+- exact success/not-found/error response schemas and demographic fields.
+
+Then align `satusehat-patient-verify/index.ts` to those exact contracts and add contract tests using sanitized synthetic fixtures before creating/deploying `POST /patient-get`.
