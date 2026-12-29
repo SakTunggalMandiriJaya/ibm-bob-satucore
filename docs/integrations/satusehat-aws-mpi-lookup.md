@@ -36,7 +36,7 @@ Create API Gateway HTTP API route:
 - Lambda source: `aws/lambda/satusehat-mpi-bridge/`
 - Runtime: Python 3.13 or currently approved runtime
 - Timeout: 30 seconds
-- Memory: 256 MB
+- Memory: 512 MB (observed live configuration)
 
 Required Lambda environment variables:
 
