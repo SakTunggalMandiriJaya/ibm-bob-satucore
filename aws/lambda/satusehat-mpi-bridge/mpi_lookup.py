@@ -15,7 +15,11 @@ import re
 FHIR_PATIENT_URL = "https://api-satusehat-stg.dto.kemkes.go.id/fhir-r4/v1/Patient"
 TOKEN_URL = "https://api-satusehat-stg.dto.kemkes.go.id/oauth2/v1/accesstoken?grant_type=client_credentials"
 SECRETS = boto3.client("secretsmanager")
-MAX_ASSERTION_TTL = 120
+DYNAMODB = boto3.client("dynamodb")
+MAX_ASSERTION_TTL = 60
+MAX_MPI_ENTRIES = 100
+MAX_IHS_VALUES = 100
+MAX_FHIR_RESPONSE_BYTES = 2_000_000
 LOGGER = logging.getLogger(__name__)
 MPI_ROLES = {"tenant_admin", "clinic_admin", "data_manager", "clinician", "reviewer"}
 MAX_BODY_BYTES = 16384
@@ -115,7 +119,7 @@ def _verify_assertion(token, secret):
         or expires - issued > MAX_ASSERTION_TTL):
         raise ValueError("MPI assertion expired")
     required = ("iss", "aud", "purpose", "sub", "tenant_id", "role", "organization_id",
-                "satusehat_organization_id", "patient_id", "nik_hash", "credential_fingerprint")
+                "satusehat_organization_id", "patient_id", "nik_hash", "credential_fingerprint", "jti")
     if any(not isinstance(claims.get(k), str) or not claims[k] for k in required):
         raise ValueError("MPI assertion claims incomplete")
     if claims["iss"] != "satucore-mpi-lookup" or claims["aud"] != "satucore-mpi-lookup-bridge" or claims["purpose"] != "mpi_lookup":
@@ -126,14 +130,39 @@ def _verify_assertion(token, secret):
             raise ValueError("MPI assertion digest invalid")
     if claims["role"] not in MPI_ROLES:
         raise ValueError("MPI role not permitted")
+    if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", claims["jti"]):
+        raise ValueError("MPI assertion identifier invalid")
     return claims
 
 
+def _consume_assertion_once(jti, expires):
+    table_name = os.environ.get("MPI_REPLAY_TABLE", "").strip()
+    if not table_name:
+        raise RuntimeError("MPI replay protection is not configured")
+    try:
+        DYNAMODB.put_item(
+            TableName=table_name,
+            Item={"jti": {"S": jti}, "expires_at": {"N": str(expires)}},
+            ConditionExpression="attribute_not_exists(#jti)",
+            ExpressionAttributeNames={"#jti": "jti"},
+        )
+    except Exception as exc:
+        response = getattr(exc, "response", {})
+        code = ((response.get("Error") or {}).get("Code"))
+        if code == "ConditionalCheckFailedException":
+            raise ValueError("MPI assertion replay rejected") from exc
+        raise
+
+
 def _read_bundle(response):
-    raw = response.read(2_000_000)
+    raw = response.read(MAX_FHIR_RESPONSE_BYTES + 1)
+    if len(raw) > MAX_FHIR_RESPONSE_BYTES:
+        raise ValueError("MPI Bundle response too large")
     body = json.loads(raw.decode("utf-8"))
     if not isinstance(body, dict) or body.get("resourceType") != "Bundle" or not isinstance(body.get("entry"), list):
         raise ValueError("Invalid MPI Bundle")
+    if len(body["entry"]) > MAX_MPI_ENTRIES:
+        raise ValueError("MPI Bundle contains too many entries")
     links = body.get("link", [])
     if not isinstance(links, list) or any(
         isinstance(link, dict) and link.get("relation") == "next" for link in links
@@ -144,13 +173,17 @@ def _read_bundle(response):
         patient = entry.get("resource") if isinstance(entry, dict) else None
         if not isinstance(patient, dict) or patient.get("resourceType") != "Patient":
             raise ValueError("MPI Bundle contains a non-Patient entry")
-        for identifier in patient.get("identifier", []):
-            if (isinstance(identifier, dict)
-                and identifier.get("system") == "https://fhir.kemkes.go.id/id/ihs-number"
-                and identifier.get("use") == "official"
-                and isinstance(identifier.get("value"), str)
-                and identifier["value"].strip()):
-                ihs.add(identifier["value"].strip())
+        identifiers = patient.get("identifier", [])
+        if not isinstance(identifiers, list):
+            raise ValueError("MPI Patient identifiers are malformed")
+        for identifier in identifiers:
+            if isinstance(identifier, dict) and identifier.get("system") == "https://fhir.kemkes.go.id/id/ihs-number" and identifier.get("use") == "official":
+                value = identifier.get("value")
+                if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9]{1,64}", value.strip()):
+                    raise ValueError("MPI official IHS identifier is malformed")
+                ihs.add(value.strip())
+                if len(ihs) > MAX_IHS_VALUES:
+                    raise ValueError("MPI Bundle contains too many distinct IHS identifiers")
     total = body.get("total")
     if total is not None:
         if (not isinstance(total, int) or isinstance(total, bool)
@@ -193,6 +226,8 @@ def lambda_handler(event, context):
         fingerprint = hashlib.sha256((client_id + ":" + client_secret).encode("utf-8")).hexdigest()
         if not hmac.compare_digest(fingerprint, claims["credential_fingerprint"]):
             return _response(403, {"success": False, "error": "Sandbox credentials do not match the selected facility connection"})
+        stage = "replay_protection"
+        _consume_assertion_once(claims["jti"], claims["exp"])
         stage = "oauth"
         token_data = urllib.parse.urlencode({"client_id": client_id, "client_secret": client_secret}).encode("utf-8")
         token_status, token = _post(
