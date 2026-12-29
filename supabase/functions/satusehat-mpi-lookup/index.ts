@@ -65,7 +65,7 @@ async function callAwsMpiBridge(args: {
   clientSecret: string; authToken: string;
 }) {
   const endpoint = Deno.env.get("SATUSEHAT_AWS_MPI_LOOKUP_URL");
-  const secret = Deno.env.get("SATUSEHAT_BRIDGE_ASSERTION_SECRET");
+  const secret = Deno.env.get("SATUSEHAT_MPI_BRIDGE_ASSERTION_SECRET");
   if (!endpoint || !secret) throw new DiagnosticError("aws_mpi_bridge_not_configured");
   let url: URL;
   try { url = new URL(endpoint); } catch { throw new DiagnosticError("aws_mpi_bridge_url_invalid"); }
