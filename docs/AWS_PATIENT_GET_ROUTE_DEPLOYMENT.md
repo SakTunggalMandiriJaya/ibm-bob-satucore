@@ -118,3 +118,24 @@ Retrieve the deployment package for Lambda `satucore-satusehat-mpi-bridge` (not 
 - exact success/not-found/error response schemas and demographic fields.
 
 Then align `satusehat-patient-verify/index.ts` to those exact contracts and add contract tests using sanitized synthetic fixtures before creating/deploying `POST /patient-get`.
+
+## Exact live MPI bridge package inspection — 2026-12-29
+
+The user supplied the deployment ZIP for `satucore-satusehat-mpi-bridge`. Its SHA-256 is:
+
+`74685af2e27f1f9b5def740345788183e77eeb11bd54d85489ae78e487cbbbe`
+
+Package contains only `lambda_function.py` (14,441 bytes). Inspection establishes the deployed handler accepts **only**:
+
+- JSON keys exactly `operation`, `patient_id`, `nik`;
+- `operation == "mpi_lookup"`;
+- signed assertion claims including `iss=satucore-mpi-lookup`, `aud=satucore-mpi-lookup-bridge`, `purpose=mpi_lookup`, `patient_id`, `nik_hash`, `credential_fingerprint`, and one-time `jti`;
+- headers `x-satucore-local-organization-id`, `x-satucore-organization-id`, and `x-satucore-bridge-assertion`, alongside authorizer-injected tenant/user/role context.
+
+It then obtains Sandbox OAuth credentials and performs the MPI Patient search by NIK. The success response is `success`, `stage`, tenant/facility identifiers, `match_count`, and `ihs_numbers`.
+
+**There is no `patient_get` operation, no `ihs_number` request field, no `ihs_hash` assertion claim, and no Patient resource response in this package.** This is direct source evidence, not an inference. The existing MPI route must remain an MPI lookup route; do not send Patient GET requests to it or change its contract.
+
+Therefore the Patient verification Edge Function currently describes a future capability only. Its `POST /patient-get` endpoint, `purpose=patient_get` assertion, `ihs_hash` claim and expected `patient` response cannot work against the inspected deployed Lambda. Keep the PR Draft and do not deploy the Edge Function, create the route, or set its secrets until a separate AWS Patient GET operation and route are implemented, tested and deployed under an explicitly reviewed contract.
+
+The earlier claim that the deployed MPI bridge already supported `patient_get` was incorrect and is superseded by this package inspection.
