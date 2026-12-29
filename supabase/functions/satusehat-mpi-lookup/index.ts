@@ -39,7 +39,10 @@ async function callAwsMpiBridge(args: {
   if (!endpoint || !secret) throw new DiagnosticError("aws_mpi_bridge_not_configured");
   let url: URL;
   try { url = new URL(endpoint); } catch { throw new DiagnosticError("aws_mpi_bridge_url_invalid"); }
-  if (url.protocol !== "https:" || url.pathname.replace(/\/$/, "") !== "/mpi-lookup") throw new DiagnosticError("aws_mpi_bridge_url_invalid");
+  if (url.protocol !== "https:" || url.hostname !== "vpwt4mhknc.execute-api.ap-southeast-3.amazonaws.com" ||
+      url.port || url.username || url.password || url.pathname !== "/mpi-lookup" || url.search || url.hash) {
+    throw new DiagnosticError("aws_mpi_bridge_url_invalid");
+  }
   const now = Math.floor(Date.now() / 1000);
   const assertion = await signBridgeAssertion({
     iss: "satucore-mpi-lookup", aud: "satucore-mpi-lookup-bridge", purpose: "mpi_lookup",
@@ -47,6 +50,7 @@ async function callAwsMpiBridge(args: {
     organization_id: args.localOrganizationId, satusehat_organization_id: args.satusehatOrganizationId,
     patient_id: args.patientId, nik_hash: await sha256Hex(args.nik),
     credential_fingerprint: await sha256Hex(args.clientId + ":" + args.clientSecret),
+    jti: crypto.randomUUID(),
     iat: now, exp: now + 60
   }, secret);
   const response = await fetch(url.toString(), {
@@ -65,7 +69,10 @@ async function callAwsMpiBridge(args: {
   const result = await response.json().catch(() => null);
   if (!response.ok) throw new DiagnosticError("aws_mpi_bridge_http_error", response.status);
   if (!result || result.success !== true || !Number.isInteger(result.match_count) ||
-      !Array.isArray(result.ihs_numbers) || result.ihs_numbers.some((v: unknown) => typeof v !== "string")) {
+      result.match_count < 0 || result.match_count > 100 ||
+      !Array.isArray(result.ihs_numbers) || result.ihs_numbers.length > 100 ||
+      result.ihs_numbers.some((v: unknown) => typeof v !== "string" || !/^[A-Za-z0-9]{1,64}$/.test(v)) ||
+      new Set(result.ihs_numbers).size !== result.ihs_numbers.length) {
     throw new DiagnosticError("aws_mpi_bridge_invalid_response", response.status);
   }
   return { count: result.match_count as number, ihsNumbers: result.ihs_numbers as string[] };
@@ -88,7 +95,12 @@ Deno.serve(async (req: Request) => {
   const { data: auth, error: authError } = await userClient.auth.getUser();
   if (authError || !auth.user) return reply({ success: false, error: "Invalid user session." }, 401);
 
-  const input = await req.json().catch(() => null);
+  const contentLength = Number(req.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > 16384) return reply({ success: false, error: "Request body is too large." }, 413);
+  const rawInput = await req.text().catch(() => "");
+  if (!rawInput || new TextEncoder().encode(rawInput).byteLength > 16384) return reply({ success: false, error: "Request body is missing or too large." }, 413);
+  let input: any;
+  try { input = JSON.parse(rawInput); } catch { return reply({ success: false, error: "A valid JSON request body is required." }, 400); }
   if (!input || typeof input !== "object" || Array.isArray(input)) return reply({ success: false, error: "A JSON request body is required." }, 400);
   const tenantId = String(input.tenant_id ?? "").trim();
   const patientId = String(input.patient_id ?? "").trim();
