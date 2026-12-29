@@ -107,7 +107,7 @@ async function callPatientGet(args: {
   satusehatOrganizationId: string; patientId: string; ihs: string;
   clientId: string; clientSecret: string; authToken: string;
 }) {
-  const endpoint = Deno.env.get("SATUSEHAT_AWS_PATIENT_GET_URL");
+  const endpoint = Deno.env.get("SATUSEHAT_AWS_MPI_LOOKUP_URL");
   const secret = Deno.env.get("SATUSEHAT_MPI_BRIDGE_ASSERTION_SECRET");
   if (!endpoint || !secret) throw new VerificationError("aws_patient_bridge_not_configured");
   let url: URL;
@@ -246,7 +246,7 @@ Deno.serve(async (req: Request) => {
     }
     const clientId = connection.client_id_reference ? Deno.env.get(connection.client_id_reference) : undefined;
     const clientSecret = connection.client_secret_reference ? Deno.env.get(connection.client_secret_reference) : undefined;
-    const assertionSecret = Deno.env.get("SATUSEHAT_PATIENT_GET_ASSERTION_SECRET");
+    const assertionSecret = Deno.env.get("SATUSEHAT_MPI_BRIDGE_ASSERTION_SECRET");
     if (!clientId || !clientSecret || !assertionSecret) {
       await audit("bridge_or_facility_credentials_missing", "blocked", { connection_id: connection.id });
       return reply({ success: false, outcome: "bridge_configuration_incomplete", can_link: false }, 409);
