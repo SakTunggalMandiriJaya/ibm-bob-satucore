@@ -29,9 +29,14 @@ async function signBridgeAssertion(claims: Record<string, unknown>, secret: stri
   const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(input)));
   return input + "." + b64url(signature);
 }
-async function readBoundedBody(response: Response, maxBytes: number): Promise<string> {
-  if (!response.body) throw new DiagnosticError("aws_mpi_bridge_invalid_response", response.status);
-  const reader = response.body.getReader();
+async function readBoundedBody(
+  body: ReadableStream<Uint8Array> | null,
+  maxBytes: number,
+  errorCategory = "aws_mpi_bridge_invalid_response",
+  providerStatus?: number
+): Promise<string> {
+  if (!body) throw new DiagnosticError(errorCategory, providerStatus);
+  const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
   try {
@@ -41,7 +46,7 @@ async function readBoundedBody(response: Response, maxBytes: number): Promise<st
       total += value.byteLength;
       if (total > maxBytes) {
         await reader.cancel();
-        throw new DiagnosticError("aws_mpi_bridge_response_too_large", response.status);
+        throw new DiagnosticError(errorCategory === "request_body_invalid" ? errorCategory : "aws_mpi_bridge_response_too_large", providerStatus);
       }
       chunks.push(value);
     }
@@ -92,7 +97,7 @@ async function callAwsMpiBridge(args: {
     redirect: "error", signal: AbortSignal.timeout(25000)
   });
   let result: any = null;
-  try { result = JSON.parse(await readBoundedBody(response, 65536)); } catch (error) {
+  try { result = JSON.parse(await readBoundedBody(response.body, 65536, "aws_mpi_bridge_invalid_response", response.status)); } catch (error) {
     if (error instanceof DiagnosticError) throw error;
     throw new DiagnosticError("aws_mpi_bridge_invalid_response", response.status);
   }
@@ -127,7 +132,7 @@ Deno.serve(async (req: Request) => {
   const contentLength = Number(req.headers.get("content-length") ?? "0");
   if (Number.isFinite(contentLength) && contentLength > 16384) return reply({ success: false, error: "Request body is too large." }, 413);
   let rawInput = "";
-  try { rawInput = await readBoundedBody(req, 16384); } catch {
+  try { rawInput = await readBoundedBody(req.body, 16384, "request_body_invalid"); } catch {
     return reply({ success: false, error: "Request body is missing or too large." }, 413);
   }
   if (!rawInput) return reply({ success: false, error: "A JSON request body is required." }, 400);
