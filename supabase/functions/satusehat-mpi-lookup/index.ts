@@ -29,6 +29,31 @@ async function signBridgeAssertion(claims: Record<string, unknown>, secret: stri
   const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(input)));
   return input + "." + b64url(signature);
 }
+async function readBoundedBody(response: Response, maxBytes: number): Promise<string> {
+  if (!response.body) throw new DiagnosticError("aws_mpi_bridge_invalid_response", response.status);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new DiagnosticError("aws_mpi_bridge_response_too_large", response.status);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { merged.set(chunk, offset); offset += chunk.byteLength; }
+  return new TextDecoder("utf-8", { fatal: true }).decode(merged);
+}
+
 async function callAwsMpiBridge(args: {
   tenantId: string; userId: string; role: string; localOrganizationId: string;
   satusehatOrganizationId: string; patientId: string; nik: string; clientId: string;
@@ -66,7 +91,11 @@ async function callAwsMpiBridge(args: {
     body: JSON.stringify({ operation: "mpi_lookup", patient_id: args.patientId, nik: args.nik }),
     redirect: "error", signal: AbortSignal.timeout(25000)
   });
-  const result = await response.json().catch(() => null);
+  let result: any = null;
+  try { result = JSON.parse(await readBoundedBody(response, 65536)); } catch (error) {
+    if (error instanceof DiagnosticError) throw error;
+    throw new DiagnosticError("aws_mpi_bridge_invalid_response", response.status);
+  }
   if (!response.ok) throw new DiagnosticError("aws_mpi_bridge_http_error", response.status);
   if (!result || result.success !== true || !Number.isInteger(result.match_count) ||
       result.match_count < 0 || result.match_count > 100 ||
@@ -97,8 +126,11 @@ Deno.serve(async (req: Request) => {
 
   const contentLength = Number(req.headers.get("content-length") ?? "0");
   if (Number.isFinite(contentLength) && contentLength > 16384) return reply({ success: false, error: "Request body is too large." }, 413);
-  const rawInput = await req.text().catch(() => "");
-  if (!rawInput || new TextEncoder().encode(rawInput).byteLength > 16384) return reply({ success: false, error: "Request body is missing or too large." }, 413);
+  let rawInput = "";
+  try { rawInput = await readBoundedBody(req, 16384); } catch {
+    return reply({ success: false, error: "Request body is missing or too large." }, 413);
+  }
+  if (!rawInput) return reply({ success: false, error: "A JSON request body is required." }, 400);
   let input: any;
   try { input = JSON.parse(rawInput); } catch { return reply({ success: false, error: "A valid JSON request body is required." }, 400); }
   if (!input || typeof input !== "object" || Array.isArray(input)) return reply({ success: false, error: "A JSON request body is required." }, 400);
