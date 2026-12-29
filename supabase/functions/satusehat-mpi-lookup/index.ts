@@ -68,8 +68,10 @@ async function callMpiBridge(args: {
   localOrganizationId: string;
   satusehatOrganizationId: string;
   patientId: string;
-  nik: string;
-  identity: { name: string; birth_date: string; gender: string };
+  operation: "mpi_lookup" | "patient_get";
+  nik?: string;
+  ihsNumber?: string;
+  identity?: { name: string; birth_date: string; gender: string };
   clientId: string;
   clientSecret: string;
   authToken: string;
@@ -81,22 +83,30 @@ async function callMpiBridge(args: {
     throw new MpiError("aws_mpi_bridge_url_invalid");
   }
   const now = Math.floor(Date.now() / 1000);
-  const assertion = await signBridgeAssertion({
+  const assertionClaims: Record<string, string | number> = {
     iss: "satucore-mpi-lookup",
     aud: "satucore-mpi-lookup-bridge",
-    purpose: "mpi_lookup",
+    purpose: args.operation,
     sub: args.userId,
     tenant_id: args.tenantId,
     role: args.role,
     organization_id: args.localOrganizationId,
     satusehat_organization_id: args.satusehatOrganizationId,
     patient_id: args.patientId,
-    nik_hash: await sha256Hex(args.nik),
-    identity_hash: await sha256Hex(JSON.stringify(args.identity)),
     credential_fingerprint: await sha256Hex(`${args.clientId}:${args.clientSecret}`),
+    jti: crypto.randomUUID(),
     iat: now,
     exp: now + 60,
-  });
+  };
+  if (args.operation === "mpi_lookup") {
+    if (!args.nik || !args.identity) throw new MpiError("mpi_lookup_context_missing");
+    assertionClaims.nik_hash = await sha256Hex(args.nik);
+    assertionClaims.identity_hash = await sha256Hex(JSON.stringify(args.identity));
+  } else {
+    if (!args.ihsNumber) throw new MpiError("patient_get_context_missing");
+    assertionClaims.ihs_hash = await sha256Hex(args.ihsNumber);
+  }
+  const assertion = await signBridgeAssertion(assertionClaims);
   let response: Response;
   try {
     response = await fetch(url.toString(), {
@@ -110,7 +120,9 @@ async function callMpiBridge(args: {
         "X-Satucore-Organization-Id": args.satusehatOrganizationId,
         "X-Satucore-Bridge-Assertion": assertion,
       },
-      body: JSON.stringify({ operation: "mpi_lookup", patient_id: args.patientId, nik: args.nik, identity: args.identity }),
+      body: JSON.stringify(args.operation === "mpi_lookup"
+        ? { operation: "mpi_lookup", patient_id: args.patientId, nik: args.nik }
+        : { operation: "patient_get", patient_id: args.patientId, ihs_number: args.ihsNumber }),
       redirect: "error",
       signal: AbortSignal.timeout(25000),
     });
@@ -119,10 +131,17 @@ async function callMpiBridge(args: {
   }
   const body = await response.json().catch(() => null);
   if (!response.ok) throw new MpiError("aws_mpi_bridge_http_error", response.status);
-  if (!body || body.success !== true || !Number.isInteger(body.match_count) || !Array.isArray(body.ihs_numbers)) {
-    throw new MpiError("aws_mpi_bridge_invalid_response", response.status);
+  if (args.operation === "mpi_lookup") {
+    if (!body || body.success !== true || !Number.isInteger(body.match_count) || !Array.isArray(body.ihs_numbers)) {
+      throw new MpiError("aws_mpi_bridge_invalid_response", response.status);
+    }
+    return { matchCount: body.match_count as number, ihsNumbers: body.ihs_numbers as unknown[] };
   }
-  return { matchCount: body.match_count as number, ihsNumbers: body.ihs_numbers as unknown[] };
+  if (!body || body.success !== true || !["match_found", "not_found", "manual_review"].includes(body.outcome) ||
+      !Number.isInteger(body.match_count) || (body.patient !== null && typeof body.patient !== "object")) {
+    throw new MpiError("aws_patient_get_bridge_invalid_response", response.status);
+  }
+  return { outcome: body.outcome as string, matchCount: body.match_count as number, patient: body.patient ?? null };
 }
 
 Deno.serve(async (req: Request) => {
@@ -146,7 +165,7 @@ Deno.serve(async (req: Request) => {
   const patientId = String(input.patient_id ?? "").trim();
   const action = String(input.action ?? "lookup").trim();
   if (!isUuid(tenantId) || !isUuid(patientId)) return reply({ success: false, error: "Valid tenant_id and patient_id are required." }, 400);
-  if (action !== "lookup" && action !== "confirm_match") return reply({ success: false, error: "Unsupported MPI action." }, 400);
+  if (action !== "lookup" && action !== "confirm_match" && action !== "patient_get") return reply({ success: false, error: "Unsupported MPI action." }, 400);
 
   const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data: member, error: memberError } = await admin.from("tenant_members")
@@ -159,7 +178,7 @@ Deno.serve(async (req: Request) => {
     const { error } = await admin.from("audit_logs").insert({
       tenant_id: tenantId,
       actor_user_id: auth.user.id,
-      action: action === "lookup" ? "satusehat.patient_mpi_lookup" : "satusehat.patient_mpi_match_confirmed",
+      action: action === "lookup" ? "satusehat.patient_mpi_lookup" : action === "confirm_match" ? "satusehat.patient_mpi_match_confirmed" : "satusehat.patient_ihs_verified",
       entity_type: "patient",
       entity_id: patientId,
       outcome,
@@ -176,6 +195,84 @@ Deno.serve(async (req: Request) => {
       .eq("id", patientId).eq("tenant_id", tenantId).maybeSingle();
     if (patientError) throw new MpiError("patient_read_failed");
     if (!patient || !patient.active || !patient.organization_id) return reply({ success: false, stage, error: "Active Patient with a facility Organization was not found in this tenant." }, 404);
+
+    if (action === "patient_get") {
+      stage = "patient_ihs";
+      const ihsNumber = String(input.ihs_number ?? "").trim();
+      if (!/^P[0-9]{11}$/.test(ihsNumber)) return reply({ success: false, stage, error: "A valid SATUSEHAT IHS number is required." }, 400);
+      const { data: existingIhs, error: ihsError } = await admin.from("patient_identifiers")
+        .select("id").eq("tenant_id", tenantId).eq("patient_id", patientId)
+        .eq("system", "https://fhir.kemkes.go.id/id/patient-ihs-number").eq("value", ihsNumber).maybeSingle();
+      if (ihsError) throw new MpiError("patient_ihs_read_failed");
+      if (!existingIhs) {
+        await audit("patient_ihs_not_linked_locally", "blocked", { reason: "requested_ihs_is_not_the_patient_canonical_identifier" });
+        return reply({ success: false, stage, outcome: "manual_review", error: "The requested IHS is not the canonical IHS identifier currently linked to this Patient." }, 409);
+      }
+
+      stage = "facility_connection";
+      const { data: connections, error: connectionError } = await admin.from("satusehat_connections")
+        .select("id,organization_id,client_id_reference,client_secret_reference,connection_status,environment")
+        .eq("tenant_id", tenantId).eq("organization_id", patient.organization_id).eq("environment", "sandbox");
+      if (connectionError) throw new MpiError("sandbox_connection_read_failed");
+      if (!connections || connections.length !== 1 || connections[0].connection_status !== "tested") {
+        await audit("sandbox_connection_unavailable", "blocked", { reason: "exactly_one_tested_sandbox_connection_required" });
+        return reply({ success: false, stage, error: "Exactly one tested Sandbox connection for this Patient facility is required." }, 409);
+      }
+      const connection = connections[0];
+
+      stage = "facility_scope";
+      const { data: organization, error: organizationError } = await admin.from("organizations")
+        .select("id,tenant_id,satusehat_organization_id,active")
+        .eq("id", patient.organization_id).eq("tenant_id", tenantId).maybeSingle();
+      if (organizationError || !organization?.active || !organization.satusehat_organization_id) {
+        await audit("facility_not_configured", "blocked", { connection_id: connection.id });
+        return reply({ success: false, stage, error: "Active facility with a SATUSEHAT Organization ID is required." }, 409);
+      }
+
+      stage = "credential_resolution";
+      const clientId = connection.client_id_reference ? Deno.env.get(connection.client_id_reference) : undefined;
+      const clientSecret = connection.client_secret_reference ? Deno.env.get(connection.client_secret_reference) : undefined;
+      if (!clientId || !clientSecret) {
+        await audit("sandbox_credentials_missing", "blocked", { connection_id: connection.id });
+        return reply({ success: false, stage, error: "Sandbox credential references are not configured in Edge Function Secrets." }, 409);
+      }
+
+      stage = "patient_get_bridge";
+      const result = await callMpiBridge({
+        tenantId, userId: auth.user.id, role: member.role,
+        localOrganizationId: patient.organization_id,
+        satusehatOrganizationId: organization.satusehat_organization_id,
+        patientId, operation: "patient_get", ihsNumber,
+        clientId, clientSecret, authToken: authorization.slice(7),
+      });
+      const remote = result.patient as Record<string, unknown> | null;
+      const localName = getOfficialName(patient.name);
+      const localBirthDate = typeof patient.birth_date === "string" ? patient.birth_date : null;
+      const localGender = typeof patient.administrative_gender === "string" ? patient.administrative_gender.trim().toLowerCase() : null;
+      const remoteNames = Array.isArray(remote?.name) ? remote.name.filter((x): x is string => typeof x === "string") : [];
+      const remoteName = remoteNames.length === 1 ? remoteNames[0].trim().replace(/\s+/g, " ") : null;
+      const remoteBirthDate = typeof remote?.birthDate === "string" ? remote.birthDate : null;
+      const remoteGender = typeof remote?.gender === "string" ? remote.gender.toLowerCase() : null;
+      const insufficient = !localName || !localBirthDate || !localGender || !remoteName || !remoteBirthDate || !remoteGender;
+      const mismatch = !insufficient && (
+        localName!.toLocaleLowerCase() !== remoteName!.toLocaleLowerCase() ||
+        localBirthDate !== remoteBirthDate || localGender !== remoteGender
+      );
+      const outcome = result.outcome !== "match_found" ? result.outcome : insufficient ? "insufficient_data" : mismatch ? "mismatch" : "match_confirmed";
+      await audit("patient_ihs_verification_completed", outcome === "match_confirmed" ? "success" : "pending", {
+        connection_id: connection.id, ihs_sha256: await sha256Hex(ihsNumber),
+        outcome, provider_match_count: result.matchCount,
+      });
+      return reply({
+        success: true, action, outcome, match_count: result.matchCount,
+        comparison: {
+          name: localName && remoteName ? (localName.toLocaleLowerCase() === remoteName.toLocaleLowerCase() ? "match" : "mismatch") : "insufficient_data",
+          birth_date: localBirthDate && remoteBirthDate ? (localBirthDate === remoteBirthDate ? "match" : "mismatch") : "insufficient_data",
+          gender: localGender && remoteGender ? (localGender === remoteGender ? "match" : "mismatch") : "insufficient_data",
+        },
+        patient: remote ? { id: remote.id ?? null, active: remote.active ?? null, last_updated: remote.lastUpdated ?? null } : null,
+      });
+    }
 
     stage = "patient_nik";
     const { data: nikRows, error: nikError } = await admin.from("patient_identifiers")
@@ -238,12 +335,13 @@ Deno.serve(async (req: Request) => {
       localOrganizationId: patient.organization_id,
       satusehatOrganizationId: organization.satusehat_organization_id,
       patientId,
+      operation: "mpi_lookup",
       nik,
       identity: { name, birth_date: birthDate, gender },
       clientId,
       clientSecret,
       authToken: authorization.slice(7),
-    });
+    }) as { matchCount: number; ihsNumbers: unknown[] };
 
     if (action === "lookup") {
       const decision = classifyMpiResult(result.matchCount, result.ihsNumbers);
