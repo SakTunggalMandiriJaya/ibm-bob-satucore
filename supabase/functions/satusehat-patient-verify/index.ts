@@ -88,7 +88,7 @@ function normalizeName(value: unknown): string | null {
 function normalizeGender(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const normalized = value.trim().toLowerCase();
-  if (["male", "m", "l", " laki-laki"].includes(normalized)) return "male";
+  if (["male", "m", "l", "laki-laki"].includes(normalized)) return "male";
   if (["female", "f", "p", "perempuan"].includes(normalized)) return "female";
   if (["other", "unknown"].includes(normalized)) return normalized;
   return null;
