@@ -146,12 +146,16 @@ async function callPatientGet(args: {
     throw new VerificationError("aws_patient_bridge_invalid_response", response.status);
   }
   if (!response.ok) throw new VerificationError("aws_patient_bridge_http_error", response.status);
-  if (!result || result.success !== true || !["match_found", "not_found"].includes(result.outcome)) {
+  if (!result || result.success !== true || !["resource_found", "not_found"].includes(result.outcome)) {
     throw new VerificationError("aws_patient_bridge_invalid_response", response.status);
   }
-  if (result.outcome === "not_found") { if (result.match_count !== 0 || result.patient !== null) throw new VerificationError("aws_patient_bridge_patient_invalid", response.status); return { outcome: "not_found", patient: null }; }
+  if (result.outcome === "not_found") {
+    if (result.patient !== null) throw new VerificationError("aws_patient_bridge_patient_invalid", response.status);
+    return { outcome: "not_found", patient: null };
+  }
   const patient = result.patient;
-  if (!patient || patient.id !== args.ihs || typeof patient !== "object" || result.match_count !== 1 || !Array.isArray(patient.name)) {
+  if (!patient || typeof patient !== "object" || Array.isArray(patient) || patient.id !== args.ihs ||
+      patient.resourceType !== "Patient" || !Array.isArray(patient.name)) {
     throw new VerificationError("aws_patient_bridge_patient_invalid", response.status);
   }
   return { outcome: "resource_found", patient };
